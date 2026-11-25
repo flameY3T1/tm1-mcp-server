@@ -89,12 +89,13 @@ export class DimensionService {
    * Single round-trip — drop-in for audit workflows that previously
    * called getHierarchy() N times just to size dimensions.
    *
-   * When opts.includeElementStats is true, the expand fetches every
-   * Element's Type+Level so we can aggregate per-Type counts and maxLevel
-   * client-side. TM1 OData rejects `Type eq 'Numeric'` ($filter on enum
-   * properties) and exposes no nested `$apply=groupby`, so a single
-   * full-element scan is the cheapest path — still one round-trip, payload
-   * scales with total element count across all dimensions.
+   * When opts.includeElementStats is true, the server counts: one request per
+   * element type with `Elements($filter=Type eq N;$count=true;$top=0)`, the
+   * first also carrying `Levels($count=true;$top=0)`. TM1 rejects the string
+   * form `Type eq 'Numeric'`, but the numeric code works on v11 and v12, and
+   * the nested counts matched a full client-side count on every hierarchy of
+   * both test servers (2026-11-25). This replaced listing every element with
+   * its Type and Level, which measured 218 MB on a 340-dimension model.
    * Takes precedence over includeElementCount when both are set.
    */
   async list(opts?: {
@@ -117,30 +118,58 @@ export class DimensionService {
   async list(
     opts: DimensionListOpts = {},
   ): Promise<Dimension[] | Paged<Dimension>> {
-    let expand: string;
-    if (opts?.includeElementStats) {
-      expand = "Hierarchies($select=Name;$expand=Elements($select=Type,Level))";
-    } else if (opts?.includeElementCount) {
-      expand = "Hierarchies($select=Name;$expand=Elements($count=true;$top=0))";
-    } else {
-      expand = "Hierarchies($select=Name)";
-    }
     // Filters are only emitted on the paged path; unpaged callers keep getting
     // the whole collection and filter in-process, so nothing changes for them.
     const filter =
       opts.page === undefined ? "" : filterClause(nameFilterPredicates(opts));
-    const path = `/api/v1/Dimensions?$expand=${expand}${filter}${pageClauses(opts.page)}`;
-    const response = await this.http.request<{
+    type Response = {
       "@odata.count"?: number;
       value: Array<{
         Name: string;
         Hierarchies: Array<{
           Name: string;
           "Elements@odata.count"?: number;
-          Elements?: Array<{ Type: string; Level: number }>;
+          "Levels@odata.count"?: number;
         }>;
       }>;
-    }>("GET", path);
+    };
+    const fetch = (expand: string): Promise<Response> =>
+      this.http.request<Response>(
+        "GET",
+        `/api/v1/Dimensions?$expand=${expand}${filter}${pageClauses(opts.page)}`,
+      );
+    const typeCount = (code: number): string =>
+      `Elements($filter=${encodeURIComponent(`Type eq ${code}`)};$count=true;$top=0)`;
+    let response: Response;
+    // Per-type counts of the stats path, keyed by `dim|hier` so the three
+    // answers are joined by name, never by position.
+    const typeCounts = new Map<string, number[]>();
+    if (opts?.includeElementStats) {
+      const [numeric, str, consolidated] = await Promise.all([
+        fetch(
+          `Hierarchies($select=Name;$expand=${typeCount(1)},Levels($count=true;$top=0))`,
+        ),
+        fetch(`Hierarchies($select=Name;$expand=${typeCount(2)})`),
+        fetch(`Hierarchies($select=Name;$expand=${typeCount(3)})`),
+      ]);
+      response = numeric;
+      [numeric, str, consolidated].forEach((r, t) => {
+        for (const d of r.value) {
+          for (const h of d.Hierarchies) {
+            const key = `${d.Name}|${h.Name}`;
+            const counts = typeCounts.get(key) ?? [0, 0, 0];
+            counts[t] = h["Elements@odata.count"] ?? 0;
+            typeCounts.set(key, counts);
+          }
+        }
+      });
+    } else if (opts?.includeElementCount) {
+      response = await fetch(
+        "Hierarchies($select=Name;$expand=Elements($count=true;$top=0))",
+      );
+    } else {
+      response = await fetch("Hierarchies($select=Name)");
+    }
     const items = response.value.map((d) => {
       const dim: Dimension = {
         name: d.Name,
@@ -149,25 +178,19 @@ export class DimensionService {
       if (opts?.includeElementStats) {
         dim.elementStats = Object.fromEntries(
           d.Hierarchies.map((h) => {
-            const elements = h.Elements ?? [];
-            let numeric = 0;
-            let consolidated = 0;
-            let stringCount = 0;
-            let maxLevel = 0;
-            for (const e of elements) {
-              if (e.Type === "Numeric") numeric++;
-              else if (e.Type === "Consolidated") consolidated++;
-              else if (e.Type === "String") stringCount++;
-              if (e.Level > maxLevel) maxLevel = e.Level;
-            }
+            const [numeric, string, consolidated] = typeCounts.get(
+              `${d.Name}|${h.Name}`,
+            )!;
             return [
               h.Name,
               {
-                total: elements.length,
-                numeric,
-                consolidated,
-                string: stringCount,
-                maxLevel,
+                total: numeric! + string! + consolidated!,
+                numeric: numeric!,
+                consolidated: consolidated!,
+                string: string!,
+                // TM1 counts one level for an empty hierarchy too; the old
+                // client-side max(Level) gave 0 there, as this does.
+                maxLevel: Math.max(0, (h["Levels@odata.count"] ?? 1) - 1),
               },
             ];
           }),

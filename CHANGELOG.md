@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variables of all processes in one request instead of one per process, and the per-hierarchy
   element and subset listings and the per-cube view listings run four at a time instead of one
   after the other. Results are unchanged.
+- **`tm1_list_dimensions` with `includeElementStats` lets the server count.** It listed every element
+  of every hierarchy with its type and level (218 MB on a 340-dimension model); it now asks for the
+  per-type element counts and the level count, three small requests in parallel. The figures are
+  identical to the old ones on both test servers.
 - **`tm1_search_code` with `tabs` fetches only those procedures.** A search of one tab used to load
   all four from every process.
 - **`tm1_audit_feeders` reads only the consolidated elements of a fed dimension.** The
