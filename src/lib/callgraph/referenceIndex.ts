@@ -147,7 +147,7 @@ export interface ReferenceIndex {
   unresolvedElementRefsBySourceProcess: Map<string, UnresolvedElementRef[]>;
   /** Process (lc) → subset (lc) → how that subset is used in the process (view assign / zero-out / loop). */
   subsetUsageByProcess: Map<string, Map<string, SubsetUsage>>;
-  /** Process name (lowercased) → declared param names (original casing). */
+  /** Process name (lowercased) → declared param names (original casing). Has every indexed process. */
   processParams: Map<string, string[]>;
   /** Process name (lowercased) → param-name → default value (string form), for root-env seeding. */
   processDefaults: Map<string, Map<string, string>>;
@@ -782,9 +782,9 @@ export async function buildReferenceIndex(
   const processParams = new Map<string, string[]>();
   const processDefaults = new Map<string, Map<string, string>>();
   for (const p of processes) {
-    if (p.parameters && p.parameters.length > 0) {
-      processParams.set(p.name.toLowerCase(), p.parameters);
-    }
+    // Every process gets an entry, an empty list included: the keys double as
+    // the set of indexed processes (counts, "not found").
+    processParams.set(p.name.toLowerCase(), p.parameters ?? []);
     if (p.parameterDefaults && p.parameterDefaults.size > 0) {
       processDefaults.set(p.name.toLowerCase(), p.parameterDefaults);
     }

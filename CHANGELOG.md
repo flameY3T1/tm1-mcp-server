@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an empty `tm1_list_files` or `tm1_search_files` result. The root is now chosen by version (`Files` on
   v12, `Blobs` on v11, as both servers list them), so the real error is returned. On v11 this also
   saves the 404 that every file call spent on `Files` first.
+- **`tm1_analyze_callgraph` counts every process.** The index listed only processes that declare
+  parameters, so the global ranking reported `totalProcessesIndexed` 20 where the server has 107, and
+  a call graph from a process without parameters and without calls answered "not found in index".
 
 ## [7.0.0] - 2026-11-18
 
