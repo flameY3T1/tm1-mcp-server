@@ -3,6 +3,10 @@ import type { DataSourceEntry } from "./dataFlow.js";
 import { elementKey } from "./referenceIndex.js";
 import { extractMdxMemberRefs } from "./mdxMembers.js";
 import { rethrowIfSystemic } from "../../tm1-client/services/fallback.js";
+import { mapSettledWithConcurrency } from "../concurrency.js";
+
+// Views and subsets fetched at once while preparing the membership pass.
+const PREFETCH_CONCURRENCY = 8;
 
 export type MembershipVia =
   | "view-mdx"
@@ -98,10 +102,45 @@ export async function buildDatasourceMembership(
     }
   };
 
+  // Each view and subset is fetched once however many processes read it, up to
+  // PREFETCH_CONCURRENCY at a time ahead of the ordered pass below, which then
+  // reads them from the cache — so the result keeps the dsList order.
+  const once = <R>(fn: (...a: string[]) => Promise<R>) => {
+    const cache = new Map<string, Promise<R>>();
+    return (...a: string[]): Promise<R> => {
+      const key = a.map((s) => s.toLowerCase()).join("\u0000");
+      let p = cache.get(key);
+      if (!p) {
+        p = fn(...a);
+        cache.set(key, p);
+      }
+      return p;
+    };
+  };
+  const getView = once((c, v) => deps.getViewDefinition(c, v));
+  const getSubset = once((d, h, s) => deps.getSubset(d, h, s));
+  await mapSettledWithConcurrency(dsList, PREFETCH_CONCURRENCY, async (ds) => {
+    if (ds.type === "TM1CubeView" && ds.sourceName && ds.view) {
+      const def = await getView(ds.sourceName, ds.view);
+      if (def.type !== "Native" || !def.native) return;
+      for (const ax of [...def.native.columns, ...def.native.rows]) {
+        if (!ax.expression && ax.subsetName && ax.dimensionName) {
+          await getSubset(
+            ax.dimensionName,
+            ax.hierarchyName ?? ax.dimensionName,
+            ax.subsetName,
+          ).catch(() => undefined);
+        }
+      }
+    } else if (ds.type === "TM1DimensionSubset" && ds.subset && ds.sourceName) {
+      await getSubset(ds.sourceName, ds.sourceName, ds.subset);
+    }
+  });
+
   for (const ds of dsList) {
     try {
       if (ds.type === "TM1CubeView" && ds.sourceName && ds.view) {
-        const def = await deps.getViewDefinition(ds.sourceName, ds.view);
+        const def = await getView(ds.sourceName, ds.view);
         if (def.type === "MDX" && def.mdx) {
           // Whole-MDX-VIEW datasource: not tied to a single axis/dimension — unscoped sentinel.
           addMdx(ds.name, def.mdx, "view-mdx", "*");
@@ -176,7 +215,7 @@ export async function buildDatasourceMembership(
                 }
               }
             } else if (ax.subsetName && ax.dimensionName) {
-              const sub = await deps.getSubset(
+              const sub = await getSubset(
                 ax.dimensionName,
                 ax.hierarchyName ?? ax.dimensionName,
                 ax.subsetName,
@@ -191,7 +230,7 @@ export async function buildDatasourceMembership(
         ds.sourceName
       ) {
         const dim = ds.sourceName; // dataSourceNameForServer — the dimension (verify live, Task 4)
-        const sub = await deps.getSubset(dim, dim, ds.subset);
+        const sub = await getSubset(dim, dim, ds.subset);
         applySubset(ds.name, sub);
       }
     } catch (e) {

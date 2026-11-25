@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of every hierarchy with its type and level (218 MB on a 340-dimension model); it now asks for the
   per-type element counts and the level count, three small requests in parallel. The figures are
   identical to the old ones on both test servers.
+- **`tm1_trace_data_flow` with `resolveDatasourceMembership` fetches less, and in parallel.** A view
+  or subset read by several processes is fetched once, up to eight at a time, instead of once per
+  process one after the other. Sources that cannot hold the asked-for dimension are skipped: views on
+  cubes without it and subsets of other dimensions. Those no longer count as unfetchable objects,
+  and a whole-MDX view on such a cube no longer shows up as a computed selector for the dimension.
 - **`tm1_search_code` with `tabs` fetches only those procedures.** A search of one tab used to load
   all four from every process.
 - **`tm1_audit_feeders` reads only the consolidated elements of a fed dimension.** The

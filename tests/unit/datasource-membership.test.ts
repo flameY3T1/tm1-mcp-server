@@ -279,3 +279,50 @@ describe("buildDatasourceMembership — computed axis resolution (C1)", () => {
     ).toBe(true);
   });
 });
+
+describe("buildDatasourceMembership — shared objects", () => {
+  it("fetches a view read by several processes once and keeps the process order", async () => {
+    let viewCalls = 0;
+    const m = await buildDatasourceMembership(
+      {
+        getViewDefinition: async (cube: string, view: string) => {
+          viewCalls++;
+          return {
+            cubeName: cube,
+            viewName: view,
+            private: false,
+            type: "MDX" as const,
+            mdx: "{ [Region].[North] }",
+          };
+        },
+        getSubset: noSubset,
+      },
+      ["P1", "P2", "P3"].map((name) => ({
+        name,
+        type: "TM1CubeView",
+        sourceName: "Sales",
+        // Same view in a different case is still the same view.
+        view: name === "P2" ? "VSHARED" : "vShared",
+      })),
+    );
+    expect(viewCalls).toBe(1);
+    expect(m.byElement.get(elementKey("Region", "North"))).toEqual([
+      { process: "P1", via: "view-mdx" },
+      { process: "P2", via: "view-mdx" },
+      { process: "P3", via: "view-mdx" },
+    ]);
+  });
+
+  it("records a failed shared fetch once per process that needed it", async () => {
+    const m = await buildDatasourceMembership(
+      { getViewDefinition: noView, getSubset: noSubset },
+      ["P1", "P2"].map((name) => ({
+        name,
+        type: "TM1DimensionSubset",
+        sourceName: "Region",
+        subset: "sGone",
+      })),
+    );
+    expect(m.fetchErrors.map((e) => e.process)).toEqual(["P1", "P2"]);
+  });
+});

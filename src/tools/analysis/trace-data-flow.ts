@@ -6,6 +6,7 @@ import {
   type DatasourceMembership,
 } from "../../lib/callgraph/datasourceMembership.js";
 import { membersFromAxis } from "../../lib/callgraph/mdxMembers.js";
+import { tm1NameKey } from "../../lib/tm1-name.js";
 import { DataFlowResultSchema } from "../schemas/items.js";
 import { READ_ONLY } from "../annotations.js";
 import { defineTool } from "../define-tool.js";
@@ -121,6 +122,23 @@ export const registerTraceDataFlow = defineTool({
 
     let datasourceMembership: DatasourceMembership | undefined;
     if (element && dimension && resolveDatasourceMembership) {
+      // Only a source that can hold the dimension can read the element: a view
+      // on a cube without it, or a subset of another dimension, is skipped
+      // instead of fetched. Unknown cubes stay in, so their error is reported.
+      const dimKey = tm1NameKey(dimension);
+      const cubeHasDim = new Map(
+        (await tm1Client.cubes.list()).map((c) => [
+          tm1NameKey(c.name),
+          c.dimensions.some((d) => tm1NameKey(d) === dimKey),
+        ]),
+      );
+      const relevant = dsList.filter((ds) =>
+        ds.type === "TM1CubeView"
+          ? cubeHasDim.get(tm1NameKey(ds.sourceName ?? "")) !== false
+          : ds.type === "TM1DimensionSubset"
+            ? tm1NameKey(ds.sourceName ?? "") === dimKey
+            : true,
+      );
       datasourceMembership = await buildDatasourceMembership(
         {
           getViewDefinition: (cube, view) =>
@@ -142,7 +160,7 @@ export const registerTraceDataFlow = defineTool({
               }
             : {}),
         },
-        dsList,
+        relevant,
       );
     }
 
