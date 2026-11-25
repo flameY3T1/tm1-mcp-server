@@ -171,13 +171,18 @@ export const registerAuditFeeders = defineTool({
     });
     const targetSet = cubes && cubes.length > 0 ? new Set(cubes) : null;
 
+    // Every cube's rules, not just the targets: a DB() feeder is judged by
+    // the SKIPCHECK of the cube it feeds, which may lie outside `cubes`.
     const skipcheckMap = new Map<string, boolean>();
+    const parsed = new Map<
+      (typeof all)[number],
+      ReturnType<typeof parseRules>
+    >();
     for (const c of all) {
       if (!c.rulesText) continue;
-      skipcheckMap.set(
-        c.cubeName.toLowerCase(),
-        parseRules(c.rulesText).hasSkipcheck,
-      );
+      const ast = parseRules(c.rulesText);
+      parsed.set(c, ast);
+      skipcheckMap.set(c.cubeName.toLowerCase(), ast.hasSkipcheck);
     }
     const lookupSkipcheck = (cubeName: string): boolean | null => {
       const v = skipcheckMap.get(cubeName.toLowerCase());
@@ -201,7 +206,7 @@ export const registerAuditFeeders = defineTool({
       if (!c.rulesText || c.rulesText.trim() === "") continue;
       if (!wantsStatic) continue;
 
-      const ast = parseRules(c.rulesText);
+      const ast = parsed.get(c)!;
 
       // Normal path: the names rode along on the bulk rules request. The
       // per-cube fetch stays as a fallback for a server that answered
