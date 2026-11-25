@@ -112,11 +112,6 @@ export class ElementService {
   ) {}
 
   /**
-   * Create an element in a hierarchy. Consolidated elements may include
-   * Components inline; their target elements must already exist.
-   * POST /api/v1/Dimensions('{d}')/Hierarchies('{h}')/Elements
-   */
-  /**
    * Set edge weights that differ from TM1's default.
    *
    * TM1 accepts `Weight` inside a Components link payload and ignores it: the
@@ -146,6 +141,11 @@ export class ElementService {
     }
   }
 
+  /**
+   * Create an element in a hierarchy. Consolidated elements may include
+   * Components inline; their target elements must already exist.
+   * POST /api/v1/Dimensions('{d}')/Hierarchies('{h}')/Elements
+   */
   async create(
     dimensionName: string,
     hierarchyName: string,

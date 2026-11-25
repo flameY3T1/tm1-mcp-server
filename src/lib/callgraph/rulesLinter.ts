@@ -37,67 +37,6 @@ export function extractBracketRefs(line: string): string[] {
   return results;
 }
 
-/**
- * Validates the syntax of a [...] cell reference content (without outer brackets).
- * Returns an error message or null if valid.
- *
- * Valid forms:
- *   'DimName':'ElemName'
- *   'DimName':{'E1','E2',...}
- *   Multiple of the above separated by commas
- */
-export function validateBracketRefSyntax(content: string): string | null {
-  if (content.trim() === "") {
-    return "[invalid-cell-ref-syntax] Empty cell reference [].";
-  }
-  // No quotes → likely a dynamic/variable reference (e.g. !Year) — skip validation
-  if (!content.includes("'")) {
-    return null;
-  }
-
-  const singleElem = `'[^']+'\\s*:\\s*'[^']+'`;
-  const multiElem = `'[^']+'\\s*:\\s*\\{\\s*'[^']+'(?:\\s*,\\s*'[^']+')*\\s*\\}`;
-  const dimSpec = `(?:${multiElem}|${singleElem})`;
-  const fullRe = new RegExp(`^\\s*${dimSpec}(?:\\s*,\\s*${dimSpec})*\\s*$`);
-
-  if (fullRe.test(content)) {
-    return null;
-  }
-
-  // Identify the offending sub-spec: split content on top-level commas, find
-  // the first part that doesn't match the dimSpec pattern.
-  const parts = splitTopLevelCommas(content);
-  const partRe = new RegExp(`^\\s*${dimSpec}\\s*$`);
-  for (const part of parts) {
-    if (!partRe.test(part)) {
-      return `[invalid-cell-ref-syntax] '${part.trim()}' does not match the format 'Dimension':'Element' or 'Dimension':{'E1','E2'}.`;
-    }
-  }
-  return "[invalid-cell-ref-syntax] Cell reference does not match the format ['Dimension':'Element'] or ['Dimension':{'E1','E2'}].";
-}
-
-/** Splits a string by commas that are NOT inside `{...}` (brace-depth 0). */
-function splitTopLevelCommas(s: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let cur = "";
-  for (const ch of s) {
-    if (ch === "{") {
-      depth++;
-    } else if (ch === "}") {
-      depth = Math.max(0, depth - 1);
-    }
-    if (ch === "," && depth === 0) {
-      out.push(cur);
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  out.push(cur);
-  return out.filter((p) => p.trim().length > 0);
-}
-
 /** Parsed dimension + element(s) from a single [...] spec. */
 export interface BracketDimRef {
   dim: string;

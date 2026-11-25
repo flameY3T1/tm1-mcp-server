@@ -796,10 +796,6 @@ export class ProcessService {
   }
 
   /**
-   * Get the data source configuration of a TI process.
-   * GET /api/v1/Processes('{name}') and extract the DataSource field.
-   */
-  /**
    * Read a process datasource. The ODBC password is redacted by default so it
    * cannot reach the caller or the model; `includeSecrets` returns it verbatim
    * and is meant for export paths that write straight to a file.

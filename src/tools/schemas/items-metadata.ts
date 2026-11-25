@@ -42,18 +42,6 @@ export const HierarchySchema = HierarchyBase.extend({
   truncated: z.boolean(),
 });
 
-export const BulkUpsertElementsResultSchema = z.object({
-  success: z.boolean(),
-  dimension: z.string(),
-  hierarchy: z.string(),
-  totalElements: z.number().int(),
-  counts: z.object({
-    N: z.number().int(),
-    C: z.number().int(),
-    S: z.number().int(),
-  }),
-});
-
 // Attribute *definition* (as returned by listAttributes) — distinct from a
 // per-element attribute *value* above. Used by tm1_list_element_attributes.
 export const ElementAttributeDefinitionSchema = z.object({

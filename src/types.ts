@@ -516,14 +516,6 @@ export interface ChoreCreate {
   steps: ChoreStep[];
 }
 
-export interface ToolResult {
-  content: Array<{
-    type: "text";
-    text: string;
-  }>;
-  isError?: boolean;
-}
-
 export interface ServerInfo {
   serverName: string;
   productVersion: string;
