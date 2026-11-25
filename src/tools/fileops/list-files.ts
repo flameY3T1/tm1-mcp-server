@@ -19,7 +19,7 @@ export const registerListFiles = defineTool({
     "List files in the TM1 server's data directory (blob/file storage).",
     "Use to browse available CSV, TXT, or other files before building import processes.",
     "Supports subfolder navigation via the path parameter.",
-    "Auto-falls back from v12 (Files) to v11 (Blobs) container.",
+    "Uses Files on v12 and Blobs on v11.",
     "Set container='applications' to browse the Applications tree instead.",
     "Paginated (default 50/page).",
   ],

@@ -19,7 +19,7 @@ export const registerUploadFile = defineTool({
     "Upload (create or update) a file in the TM1 server's blob/file storage.",
     "Use to push CSV, TXT, or other data files that import processes will read.",
     "Provide content as plain text OR base64 (set encoding='base64' for binary), or sourcePath to send a file from the MCP host byte-for-byte — the way to upload a spreadsheet without passing its bytes through the conversation.",
-    "Auto-falls back from v12 (Files) to v11 (Blobs) container.",
+    "Uses Files on v12 and Blobs on v11.",
     "v11: subfolders not supported — use a flat file name. v12: nested paths OK if folders exist (tm1_create_folder).",
     "container='applications' writes into the Applications tree instead, which nests on both versions. The parent folder must already exist there too, and v11 takes a document only inside a folder, not at the root. A document that already exists there is only replaced with overwrite=true.",
     "The upload is read back and compared by SHA-256: verified=false means the read-back differed or failed, so the upload is unconfirmed.",

@@ -16,7 +16,7 @@ export const registerGetFileContent = defineTool({
   description: [
     "Read the content of a file from the TM1 server's data directory.",
     "Use to inspect CSV, TXT, or other text files before building import processes.",
-    "Auto-falls back from v12 (Files) to v11 (Blobs) container. Set container='applications' to read a document out of the Applications tree; a folder or a view reference there carries no content and is refused by name.",
+    "Uses Files on v12 and Blobs on v11. Set container='applications' to read a document out of the Applications tree; a folder or a view reference there carries no content and is refused by name.",
     "encoding='base64' returns the bytes untouched — use it for spreadsheets and other binaries, which a text read would corrupt.",
     "Response is truncated to maxBytes (default 256 KB) to keep MCP messages small.",
     "writeToFile saves the whole file to the MCP host instead and returns only its path, size and SHA-256 — the way to fetch a spreadsheet without passing its bytes through the conversation.",

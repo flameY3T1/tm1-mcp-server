@@ -12,8 +12,8 @@ export const registerDeleteFile = defineTool({
   description: [
     "Delete a file from the TM1 server's blob/file storage.",
     "Irreversible — file is removed from Files/Blobs container.",
-    "Auto-falls back from v12 (Files) to v11 (Blobs).",
-    "Returns NOT_FOUND if file is missing in both containers.",
+    "Uses Files on v12 and Blobs on v11.",
+    "Returns NOT_FOUND if the file is missing.",
     "Also deletes a folder, but only an empty one: a folder that still holds entries is refused, because TM1 would delete them with it.",
     "Safety: pass confirm=<file name verbatim>.",
   ],

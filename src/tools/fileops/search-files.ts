@@ -28,7 +28,7 @@ export const registerSearchFiles = defineTool({
     "Search file names in the TM1 server's blob/file storage by prefix and/or substring.",
     "Use to find files when you only know part of the name (case-insensitive).",
     "Combines startswith and contains filters via the `operator` (and/or).",
-    "Auto-falls back from v12 (Files) to v11 (Blobs) container.",
+    "Uses Files on v12 and Blobs on v11.",
     "Paginated (default 50/page).",
   ],
   annotations: READ_ONLY,
