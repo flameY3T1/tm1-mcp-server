@@ -13,10 +13,9 @@ function makeCache(
   table: Record<string, Record<string, "Numeric" | "Consolidated" | "String">>,
 ): ElementTypeCache {
   const hier = {
-    getElementTypes: vi.fn(async (dim: string, hierName: string) => {
-      const key = `${dim}|${hierName}`;
-      const elems = table[key] ?? {};
-      return Object.entries(elems).map(([name, type]) => ({ name, type }));
+    getConsolidatedNames: vi.fn(async (dim: string, hierName: string) => {
+      const elems = table[`${dim}|${hierName}`] ?? {};
+      return Object.keys(elems).filter((n) => elems[n] === "Consolidated");
     }),
   };
   return new ElementTypeCache(hier);

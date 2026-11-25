@@ -228,29 +228,25 @@ export class HierarchyService {
   }
 
   /**
-   * Element name + type for a whole hierarchy — nothing else.
+   * Names of the consolidated elements of a hierarchy — nothing else.
    *
-   * `get()` is the wrong tool for a type lookup: it expands `Parents` and
-   * `Edges` on every element to build the tree and weight the children. This
-   * reads the Elements collection directly with `$select=Name,Type` — no
-   * expand at all — which is the minimum payload for name → type resolution.
+   * The server filters (`Type eq 3`), so the answer is bounded by the
+   * consolidations, not by the size of the hierarchy; leaves are usually the
+   * bulk of a large dimension. `get()` would also expand `Parents` and `Edges`.
    *
-   * GET /api/v1/Dimensions('{d}')/Hierarchies('{h}')/Elements?$select=Name,Type
+   * GET /api/v1/Dimensions('{d}')/Hierarchies('{h}')/Elements?$select=Name&$filter=Type eq 3
    */
-  async getElementTypes(
+  async getConsolidatedNames(
     dimensionName: string,
     hierarchyName: string,
-  ): Promise<Array<{ name: string; type: HierarchyElement["type"] }>> {
+  ): Promise<string[]> {
     const path =
       `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')` +
-      `/Elements?$select=Name,Type`;
+      `/Elements?$select=Name&$filter=${encodeURIComponent("Type eq 3")}`;
     const response = await this.http.request<{
-      value?: Array<{ Name: string; Type: string }>;
+      value?: Array<{ Name: string }>;
     }>("GET", path);
-    return (response.value ?? []).map((e) => ({
-      name: e.Name,
-      type: e.Type as HierarchyElement["type"],
-    }));
+    return (response.value ?? []).map((e) => e.Name);
   }
 
   /**

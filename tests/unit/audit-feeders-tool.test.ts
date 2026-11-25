@@ -96,10 +96,9 @@ function makeAuditFeedersClientStub(args: FakeArgs) {
       exists: async () => args.statsCubeExists !== false,
     },
     hierarchies: {
-      getElementTypes: async (dim: string, hier: string) => {
-        const key = `${dim}|${hier}`;
-        const elems = args.elements?.[key] ?? {};
-        return Object.entries(elems).map(([name, type]) => ({ name, type }));
+      getConsolidatedNames: async (dim: string, hier: string) => {
+        const elems = args.elements?.[`${dim}|${hier}`] ?? {};
+        return Object.keys(elems).filter((n) => elems[n] === "Consolidated");
       },
     },
     cells: {

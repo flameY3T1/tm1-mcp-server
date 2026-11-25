@@ -550,41 +550,33 @@ describe("TM1Client – Metadata Methods", () => {
     });
   });
 
-  // ── getElementTypes() ──────────────────────────────────────────────────────
+  // ── getConsolidatedNames() ─────────────────────────────────────────────────
 
-  describe("getElementTypes()", () => {
-    it("should read Name,Type from Elements without expanding Parents", async () => {
+  describe("getConsolidatedNames()", () => {
+    it("lets the server filter to Type eq 3, without expanding Parents", async () => {
       fetchSpy.mockResolvedValueOnce(
-        mockResponse({
-          value: [
-            { Name: "Total", Type: "Consolidated" },
-            { Name: "DE", Type: "Numeric" },
-          ],
-        }),
+        mockResponse({ value: [{ Name: "Total" }] }),
       );
 
-      const elements = await client.hierarchies.getElementTypes(
+      const names = await client.hierarchies.getConsolidatedNames(
         "Region",
         "Region",
       );
 
-      expect(elements).toEqual([
-        { name: "Total", type: "Consolidated" },
-        { name: "DE", type: "Numeric" },
-      ]);
+      expect(names).toEqual(["Total"]);
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const decoded = decodeURIComponent(fetchSpy.mock.calls[0][0] as string);
       expect(decoded).toContain(
         "Dimensions('Region')/Hierarchies('Region')/Elements",
       );
-      expect(decoded).toContain("$select=Name,Type");
+      expect(decoded).toContain("$select=Name&$filter=Type eq 3");
       expect(decoded).not.toContain("$expand");
     });
 
     it("should encode special characters and tolerate a missing value array", async () => {
       fetchSpy.mockResolvedValueOnce(mockResponse({}));
 
-      const elements = await client.hierarchies.getElementTypes(
+      const elements = await client.hierarchies.getConsolidatedNames(
         "My Dim",
         "My Hier",
       );

@@ -123,8 +123,8 @@ export function detectBroaderThanMatchedRule(
 /**
  * S2 · Feeder targets consolidated element.
  *
- * For each entry in the feeder LHS, resolve `(dim, hier, elem)` and look up
- * the element type via the cache. Flag on the first consolidated element
+ * For each entry in the feeder LHS, resolve `(dim, hier, elem)` and ask the
+ * cache whether the element is consolidated. Flag on the first consolidated element
  * encountered. Resolution rules:
  *  - positional entry at index `i` → `dim = hier = cubeDimNames[i]`
  *  - qualified entry `'Dim':'Elem'` → `dim = hier = Dim`
@@ -148,8 +148,7 @@ export async function detectFeederToConsolidated(
     if (!resolved) continue;
     const elems = entryElems(e);
     for (const elem of elems) {
-      const t = await cache.getType(resolved.dim, resolved.hier, elem);
-      if (t === "Consolidated") {
+      if (await cache.isConsolidated(resolved.dim, resolved.hier, elem)) {
         return { dim: resolved.dim, elem };
       }
     }

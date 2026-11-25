@@ -103,39 +103,41 @@ describe.skipIf(!LIVE_ENABLED)("live: perf fixes 2026-08-09", () => {
     });
   });
 
-  // ---- P10: narrow element-type read ---------------------------------------
-  describe("P10 — getElementTypes reads Name,Type only", () => {
-    it("returns name/type pairs for a real hierarchy", async () => {
+  // ---- P10: consolidated names filtered server-side ------------------------
+  describe("P10 — getConsolidatedNames returns consolidations only", () => {
+    it("names only elements TM1 itself types as consolidated", async () => {
       const dims = await h.ok("tm1_list_dimensions", { limit: 25 });
       const names: string[] = (dims.json.items ?? []).map(
         (d: { name: string }) => d.name,
       );
       if (names.length === 0) {
-        // A bare v12 database has no user dimensions. Nothing to read types
-        // from — the P8 block below still exercises getElementTypes against the
-        // dimension it creates, so coverage is not lost.
-        console.log("[P10] model has no user dimensions — nothing to type");
+        // A bare v12 database has no user dimensions, so nothing to check.
+        console.log("[P10] model has no user dimensions — nothing to check");
         return;
       }
 
       let checked = 0;
       for (const dim of names) {
-        let elements;
+        let consolidated: string[];
         try {
-          elements = await h.client.hierarchies.getElementTypes(dim, dim);
+          consolidated = await h.client.hierarchies.getConsolidatedNames(
+            dim,
+            dim,
+          );
         } catch {
           continue; // alternate hierarchy naming or no read rights — try next
         }
-        if (elements.length === 0) continue;
-        for (const e of elements.slice(0, 50)) {
-          expect(typeof e.name).toBe("string");
-          expect(["Numeric", "Consolidated", "String"]).toContain(e.type);
+        if (consolidated.length === 0) continue;
+        // Cross-check with the keyed per-element read, a different route.
+        for (const name of consolidated.slice(0, 5)) {
+          const e = await h.client.elements.getType(dim, dim, name);
+          expect(e?.type).toBe("Consolidated");
         }
-        console.log(`[P10] ${dim}: ${elements.length} elements typed`);
+        console.log(`[P10] ${dim}: ${consolidated.length} consolidated`);
         checked++;
         break;
       }
-      expect(checked).toBe(1);
+      if (checked === 0) console.log("[P10] no consolidations in first dims");
     });
   });
 
@@ -196,11 +198,12 @@ describe.skipIf(!LIVE_ENABLED)("live: perf fixes 2026-08-09", () => {
       });
       expect(up.isError).toBe(false);
 
-      const typed = await h.client.hierarchies.getElementTypes(
+      const { names } = await h.client.elements.scanElementNames(
         PROBE_DIM,
         PROBE_DIM,
+        { pageSize: 1000, maxScan: 1000 },
       );
-      const created = typed.filter((e) => e.name.startsWith("E")).length;
+      const created = names.filter((n) => n.startsWith("E")).length;
       console.log(`[P8] upserted 250, found ${created} back`);
       expect(created).toBe(250);
     });

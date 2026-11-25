@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the other. Results are unchanged.
 - **`tm1_search_code` with `tabs` fetches only those procedures.** A search of one tab used to load
   all four from every process.
+- **`tm1_audit_feeders` reads only the consolidated elements of a fed dimension.** The
+  `feeder_to_consolidated` check loaded every element with its type; it now lets the server filter
+  to `Type eq 3`, so a large dimension costs its consolidations, not its leaves.
 
 ### Fixed
 
