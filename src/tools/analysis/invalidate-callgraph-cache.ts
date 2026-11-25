@@ -9,7 +9,7 @@ import {
 export const registerInvalidateCallgraphCache = defineTool({
   name: "tm1_invalidate_callgraph_cache",
   description:
-    "Drop the in-memory ReferenceIndex cache used by tm1_analyze_callgraph / tm1_analyze_object_usage / tm1_analyze_chore_graph. Call this after deploying new processes/rules/chores. The next analysis call will rebuild the index (single bulk fetch).",
+    "Drop the in-memory ReferenceIndex cache used by tm1_analyze_callgraph / tm1_analyze_object_usage / tm1_analyze_chore_graph. Call this after deploying new processes/rules/chores, and after running TI that changes code or rules itself (running a process or chore keeps the cache). The next analysis call will rebuild the index (single bulk fetch).",
   annotations: IDEMPOTENT_WRITE,
   output: InvalidateCallgraphCacheResultSchema,
   // Takes no arguments: the cache is process-wide.

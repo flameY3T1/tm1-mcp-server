@@ -29,8 +29,20 @@ import { rethrowIfSystemic } from "../../tm1-client/services/fallback.js";
 //
 // The allowlist of inert paths lives with the event (changesModel), shared
 // with the resource-subscription notifier.
+//
+// Running TI (a process, a chore, an unbound process) and executing a view
+// also keep the index: running is not deploying. Before this a single
+// tm1_execute_process forced a full rebuild on the next analysis call.
+// shortcut: TI that itself rewrites code or rules (RuleLoadFromFile, a process that creates processes) leaves the index stale until tm1_invalidate_callgraph_cache — narrow this list if that turns up in practice.
+const EXECUTE_PATHS = [
+  /\/tm1\.ExecuteWithReturn/i,
+  /\/tm1\.Execute(?:\?|$)/i,
+  /\/ExecuteProcessWithReturn/i,
+];
+
 const invalidateOnMutation = (e: Tm1MutationEvent): void => {
   if (!changesModel(e)) return;
+  if (EXECUTE_PATHS.some((re) => re.test(e.path))) return;
   invalidateCallgraphCache();
 };
 

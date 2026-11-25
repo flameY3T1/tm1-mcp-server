@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server (`$count`) instead of five full listings, and a subscribed client is notified once per burst
   of changes instead of once per request. MDX reads and cell writes, which cannot change the counts,
   no longer notify at all.
+- **Running a process or chore keeps the analysis index.** `tm1_analyze_callgraph`,
+  `tm1_analyze_object_usage`, `tm1_analyze_chore_graph` and `tm1_trace_data_flow` share an index of
+  process code, chore definitions and cube rules that every write used to discard; executing a
+  process, a chore or a view no longer does. Deploying (creating or patching processes, rules,
+  chores) still does. TI that rewrites code or rules itself is not seen: call
+  `tm1_invalidate_callgraph_cache` after such a run.
 - **`tm1_search_code` with `tabs` fetches only those procedures.** A search of one tab used to load
   all four from every process.
 - **`tm1_audit_feeders` reads only the consolidated elements of a fed dimension.** The

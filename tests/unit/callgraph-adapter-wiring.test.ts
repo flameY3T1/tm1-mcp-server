@@ -74,6 +74,13 @@ describe("P2 — invalidation is precise and cannot publish a stale index", () =
     ["/api/v1/ExecuteMDX", "POST"],
     ["/api/v1/Cellsets('abc')/Cells(0)", "PATCH"],
     ["/api/v1/Cubes('c')/tm1.Update", "POST"],
+    // Running is not deploying: TI runs and view executions keep the index.
+    [
+      "/api/v1/Processes('p')/tm1.ExecuteWithReturn?$expand=ErrorLogFile",
+      "POST",
+    ],
+    ["/api/v1/Chores('c')/tm1.Execute", "POST"],
+    ["/api/v1/ExecuteProcessWithReturn?$expand=ErrorLogFile", "POST"],
   ])("data-plane path %s does NOT invalidate", async (path, method) => {
     registerCallgraphCacheInvalidation();
     await buildIndexFromTM1(stubClient);
@@ -86,6 +93,17 @@ describe("P2 — invalidation is precise and cannot publish a stale index", () =
 
   // Unrecognised paths must stay stale-safe: a new mutating endpoint added
   // later has to invalidate by default rather than silently serve old data.
+  it.each([
+    ["/api/v1/Processes('p')", "PATCH"],
+    ["/api/v1/Processes", "POST"],
+    ["/api/v1/Cubes('c')", "PATCH"],
+  ])("deploying via %s still invalidates", async (path, method) => {
+    registerCallgraphCacheInvalidation();
+    await buildIndexFromTM1(stubClient);
+    tm1Events.emit("mutation", { method, path });
+    expect(getCallgraphCacheStats()).toHaveLength(0);
+  });
+
   it("an unrecognised path still invalidates (fail-safe default)", async () => {
     registerCallgraphCacheInvalidation();
     await buildIndexFromTM1(stubClient);
