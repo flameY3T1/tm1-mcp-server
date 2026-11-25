@@ -309,12 +309,32 @@ describe("FileService, applications container", () => {
       expect(calls.at(-1)).toBe(`DELETE ${FILES}/Contents('a.csv')`);
     });
 
-    it("falls back to Blobs when Files does not know the name", async () => {
+    it("addresses Blobs directly on v11, without asking Files first", async () => {
       const { svc, calls } = filesService(11);
       await svc.delete("old.csv");
       expect(calls).toEqual([
-        `GET ${FILES}/Contents('old.csv')?$select=Name`,
         "DELETE /api/v1/Contents('Blobs')/Contents('old.csv')",
+      ]);
+    });
+
+    // v12 answers Contents('Blobs') with an empty 200, so a fallback there
+    // turned a failed Files read into an empty listing.
+    it("lets a v12 Files error through instead of listing Blobs", async () => {
+      const { svc, calls } = filesService(12);
+      await expect(svc.list("missing")).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      await expect(svc.search({ startswith: "a" })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      expect(calls.some((c) => c.includes("Blobs"))).toBe(false);
+    });
+
+    it("lists Blobs on v11", async () => {
+      const { svc, calls } = filesService(11);
+      await svc.list().catch(() => undefined);
+      expect(calls).toEqual([
+        "GET /api/v1/Contents('Blobs')/Contents?$select=Name",
       ]);
     });
   });

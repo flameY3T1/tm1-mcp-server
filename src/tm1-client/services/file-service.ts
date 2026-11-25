@@ -1,7 +1,6 @@
 // File domain service. Owns the OData calls under /api/v1/Contents(...) — list
-// files and read their raw content. Tries the v12 root `Files` first and falls
-// back to the v11 root `Blobs`, since the same logical entity moved between
-// product generations.
+// files and read their raw content. The root is `Files` on v12 and `Blobs` on
+// v11, since the same logical entity moved between product generations.
 //
 // A second container, `Applications`, holds the tree users see under
 // "Applications" in Architect and PAW. It is addressed differently and the
@@ -23,7 +22,6 @@
 import { randomUUID } from "node:crypto";
 import type { TM1HttpClient } from "../http.js";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
-import { rethrowIfSystemic } from "./fallback.js";
 import { odataKey } from "./odata-page.js";
 
 // Split a user-supplied file path into segments, rejecting "." / ".." so a
@@ -63,6 +61,14 @@ interface AppsEntry {
 
 export class FileService {
   constructor(private readonly http: TM1HttpClient) {}
+
+  // Root of the 'files' container. Chosen by version, not by trying both: v11
+  // lists only Applications and Blobs and answers 404 for Files, while v12
+  // answers Blobs with an empty 200 although it does not list it (measured
+  // 11.8 and 12.x, 2026-11-25) — a fallback there hid the real Files error.
+  private get root(): "Files" | "Blobs" {
+    return this.http.version === 12 ? "Files" : "Blobs";
+  }
 
   /**
    * Entries directly under a Contents URL, in either container.
@@ -161,7 +167,6 @@ export class FileService {
    * List files in TM1 server's blob/file storage.
    * v12: GET /api/v1/Contents('Files')[/Contents('subdir')...]/Contents?$select=Name
    * v11: same with 'Blobs' instead of 'Files'.
-   * Tries v12 'Files' first, falls back to v11 'Blobs'.
    */
   async list(
     path?: string,
@@ -172,28 +177,16 @@ export class FileService {
       const { url } = await this.appsResolve(segments);
       return (await this.childrenOf(url)).map((e) => e.name);
     }
-    const buildUrl = (root: "Files" | "Blobs"): string =>
-      `${filesUrl(root, segments)}/Contents?$select=Name`;
-    try {
-      const r = await this.http.request<{ value: Array<{ Name: string }> }>(
-        "GET",
-        buildUrl("Files"),
-      );
-      return r.value.map((f) => f.Name);
-    } catch (e) {
-      rethrowIfSystemic(e);
-      const r = await this.http.request<{ value: Array<{ Name: string }> }>(
-        "GET",
-        buildUrl("Blobs"),
-      );
-      return r.value.map((f) => f.Name);
-    }
+    const r = await this.http.request<{ value: Array<{ Name: string }> }>(
+      "GET",
+      `${filesUrl(this.root, segments)}/Contents?$select=Name`,
+    );
+    return r.value.map((f) => f.Name);
   }
 
   /**
    * Get the content of a file from TM1 server's blob/file storage.
    * Returns raw text (CSV/TXT/etc).
-   * Tries v12 'Files' first, falls back to v11 'Blobs'.
    */
   async getContent(
     fileName: string,
@@ -215,19 +208,14 @@ export class FileService {
       const { url, entry } = await this.appsResolve(parts);
       return this.http.requestRawBytes("GET", this.appsContentUrl(url, entry));
     }
-    const buildUrl = (root: "Files" | "Blobs"): string =>
-      `${filesUrl(root, parts)}/Content`;
-    try {
-      return await this.http.requestRawBytes("GET", buildUrl("Files"));
-    } catch (e) {
-      rethrowIfSystemic(e);
-      return await this.http.requestRawBytes("GET", buildUrl("Blobs"));
-    }
+    return this.http.requestRawBytes(
+      "GET",
+      `${filesUrl(this.root, parts)}/Content`,
+    );
   }
 
   /**
-   * Check whether a file exists. Tries v12 'Files' first, falls back to 'Blobs'.
-   * Implemented as a cheap GET on the entity ($select=Name) — TM1 REST does
+   * Check whether a file exists. Implemented as a cheap GET on the entity ($select=Name) — TM1 REST does
    * not expose HEAD on these. 404 → false; other errors propagate.
    */
   async exists(
@@ -244,27 +232,22 @@ export class FileService {
         throw e;
       }
     }
-    const buildUrl = (root: "Files" | "Blobs"): string =>
-      `${filesUrl(root, parts)}?$select=Name`;
-    const probe = async (url: string): Promise<boolean> => {
-      try {
-        await this.http.request("GET", url);
-        return true;
-      } catch (e) {
-        const code = (e as { code?: string }).code;
-        if (code === "NOT_FOUND") return false;
-        throw e;
-      }
-    };
-    if (await probe(buildUrl("Files"))) return true;
-    return probe(buildUrl("Blobs"));
+    try {
+      await this.http.request(
+        "GET",
+        `${filesUrl(this.root, parts)}?$select=Name`,
+      );
+      return true;
+    } catch (e) {
+      if ((e as { code?: string }).code === "NOT_FOUND") return false;
+      throw e;
+    }
   }
 
   /**
    * Upload (create-or-update) a file. Two-step v11 protocol:
    *   1. POST entity into the parent Contents collection (only if missing)
    *   2. PUT raw bytes to the entity's /Content
-   * Tries 'Files' (v12) first, falls back to 'Blobs' (v11).
    *
    * Subfolders only supported on TM1 v12. Caller must ensure parent folders
    * exist (createFolder).
@@ -283,42 +266,31 @@ export class FileService {
     if (container === "applications")
       return this.uploadToApplications(parts, content, overwrite);
 
-    const tryRoot = async (
-      root: "Files" | "Blobs",
-    ): Promise<{ created: boolean; root: "Files" | "Blobs" }> => {
-      const url = filesUrl(root, parts);
+    const root = this.root;
+    const url = filesUrl(root, parts);
 
-      const existed = await this.exists(fileName).catch(() => false);
-      if (!existed) {
-        // parts.length > 0 is guarded above
-        const leaf = parts[parts.length - 1]!;
-        await this.http.request(
-          "POST",
-          `${filesUrl(root, parts.slice(0, -1))}/Contents`,
-          { "@odata.type": "#ibm.tm1.api.v1.Document", ID: leaf, Name: leaf },
-        );
-      }
-      try {
-        await this.http.requestBinary("PUT", `${url}/Content`, content);
-      } catch (e) {
-        // Same two-request split as the Applications path: an entry this call
-        // created and could not fill is removed again, so a failed upload does
-        // not leave an empty file under the name.
-        if (!existed) {
-          await this.http.request("DELETE", url).catch(() => undefined);
-        }
-        throw e;
-      }
-      return { created: !existed, root };
-    };
-
-    try {
-      return await tryRoot("Files");
-    } catch (e) {
-      const code = (e as { code?: string }).code;
-      if (code !== "NOT_FOUND") throw e;
-      return await tryRoot("Blobs");
+    const existed = await this.exists(fileName).catch(() => false);
+    if (!existed) {
+      // parts.length > 0 is guarded above
+      const leaf = parts[parts.length - 1]!;
+      await this.http.request(
+        "POST",
+        `${filesUrl(root, parts.slice(0, -1))}/Contents`,
+        { "@odata.type": "#ibm.tm1.api.v1.Document", ID: leaf, Name: leaf },
+      );
     }
+    try {
+      await this.http.requestBinary("PUT", `${url}/Content`, content);
+    } catch (e) {
+      // Same two-request split as the Applications path: an entry this call
+      // created and could not fill is removed again, so a failed upload does
+      // not leave an empty file under the name.
+      if (!existed) {
+        await this.http.request("DELETE", url).catch(() => undefined);
+      }
+      throw e;
+    }
+    return { created: !existed, root };
   }
 
   /**
@@ -401,7 +373,7 @@ export class FileService {
   }
 
   /**
-   * Delete a file from blob/file storage. Tries 'Files' first, then 'Blobs'.
+   * Delete a file from blob/file storage.
    */
   async delete(
     fileName: string,
@@ -430,28 +402,26 @@ export class FileService {
       await this.http.request("DELETE", url);
       return;
     }
-    try {
-      // v12 `Files` nests, and DELETE on a folder there removes its content
-      // too (measured 2026-11-18). On v11 this read is the 404 that sends the
-      // call on to `Blobs`, which has no folders.
-      // shortcut: a folder is recognised by @odata.type in this answer (seen on 12.5.9); a build that leaves it out gets the plain DELETE again — then list the parent instead.
-      const url = filesUrl("Files", parts);
-      const target = await this.http.request<{ "@odata.type"?: string }>(
-        "GET",
-        `${url}?$select=Name`,
-      );
-      if (target?.["@odata.type"]?.endsWith(".Folder")) {
-        const count = (await this.childrenOf(url)).length;
-        if (count > 0) {
-          throw this.filledFolder(parts[parts.length - 1]!, count, url);
-        }
-      }
+    const url = filesUrl(this.root, parts);
+    // v11 `Blobs` has no folders.
+    if (this.root === "Blobs") {
       await this.http.request("DELETE", url);
-    } catch (e) {
-      const code = (e as { code?: string }).code;
-      if (code !== "NOT_FOUND") throw e;
-      await this.http.request("DELETE", filesUrl("Blobs", parts));
+      return;
     }
+    // v12 `Files` nests, and DELETE on a folder there removes its content
+    // too (measured 2026-11-18).
+    // shortcut: a folder is recognised by @odata.type in this answer (seen on 12.5.9); a build that leaves it out gets the plain DELETE again — then list the parent instead.
+    const target = await this.http.request<{ "@odata.type"?: string }>(
+      "GET",
+      `${url}?$select=Name`,
+    );
+    if (target?.["@odata.type"]?.endsWith(".Folder")) {
+      const count = (await this.childrenOf(url)).length;
+      if (count > 0) {
+        throw this.filledFolder(parts[parts.length - 1]!, count, url);
+      }
+    }
+    await this.http.request("DELETE", url);
   }
 
   /**
@@ -501,22 +471,11 @@ export class FileService {
       filters.length > 0
         ? `&$filter=${encodeURIComponent(filters.join(" and "))}`
         : "";
-    const buildUrl = (root: "Files" | "Blobs"): string =>
-      `${filesUrl(root, segments)}/Contents?$select=Name${filter}`;
-    try {
-      const r = await this.http.request<{ value: Array<{ Name: string }> }>(
-        "GET",
-        buildUrl("Files"),
-      );
-      return r.value.map((f) => f.Name);
-    } catch (e) {
-      rethrowIfSystemic(e);
-      const r = await this.http.request<{ value: Array<{ Name: string }> }>(
-        "GET",
-        buildUrl("Blobs"),
-      );
-      return r.value.map((f) => f.Name);
-    }
+    const r = await this.http.request<{ value: Array<{ Name: string }> }>(
+      "GET",
+      `${filesUrl(this.root, segments)}/Contents?$select=Name${filter}`,
+    );
+    return r.value.map((f) => f.Name);
   }
 
   /**

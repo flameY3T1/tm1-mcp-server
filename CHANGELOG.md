@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v11; v12 has `tm1_list_jobs` and `tm1_cancel_job`. The `LOCK_TIMEOUT` hint of a plain request now
   names the tools of the connected version, the generic `LOCK_TIMEOUT` hint names both, and the
   `tm1_health_check` prompt lists both variants.
+- **A failed read of the `files` container on v12 no longer comes back as an empty result.** The file
+  tools tried `Contents('Files')` and, on most errors, fell back to `Contents('Blobs')`. v12 answers
+  `Blobs` with an empty 200 although it does not list it, so a permission error on `Files` showed up as
+  an empty `tm1_list_files` or `tm1_search_files` result. The root is now chosen by version (`Files` on
+  v12, `Blobs` on v11, as both servers list them), so the real error is returned. On v11 this also
+  saves the 404 that every file call spent on `Files` first.
 
 ## [7.0.0] - 2026-11-18
 
