@@ -14,6 +14,17 @@ export interface Tm1MutationEvent {
   path: string;
 }
 
+// POSTs that read (ExecuteMDX, Cellsets) and cell writes (tm1.Update) leave
+// the model — objects, code, rules — as it was. Deliberately an allowlist:
+// anything unrecognised counts as a model change, so a new mutating endpoint
+// is stale-safe by default.
+const INERT_PATHS = [/\/ExecuteMDX/i, /\/Cellsets/i, /tm1\.Update/i];
+
+/** False for a mutation event that cannot have changed the model's objects. */
+export function changesModel(e: Tm1MutationEvent): boolean {
+  return !INERT_PATHS.some((re) => re.test(e.path));
+}
+
 interface Tm1Events {
   mutation: (e: Tm1MutationEvent) => void;
 }

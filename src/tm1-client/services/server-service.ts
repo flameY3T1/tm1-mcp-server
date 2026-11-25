@@ -109,6 +109,37 @@ export class ServerService {
   constructor(private readonly http: TM1HttpClient) {}
 
   /**
+   * Object counts, control objects included, counted by the server: one
+   * `$top=0&$count=true` request per collection instead of listing it. Matched
+   * the list lengths exactly on v11 and v12 (measured 2026-11-25).
+   */
+  async objectCounts(): Promise<{
+    cubes: number;
+    dimensions: number;
+    processes: number;
+    chores: number;
+    clients: number;
+  }> {
+    const count = async (collection: string): Promise<number> =>
+      (
+        await this.http.request<{ "@odata.count"?: number }>(
+          "GET",
+          `/api/v1/${collection}?$select=Name&$top=0&$count=true`,
+        )
+      )["@odata.count"] ?? 0;
+    const [cubes, dimensions, processes, chores, clients] = await Promise.all(
+      ["Cubes", "Dimensions", "Processes", "Chores", "Users"].map(count),
+    );
+    return {
+      cubes: cubes!,
+      dimensions: dimensions!,
+      processes: processes!,
+      chores: chores!,
+      clients: clients!,
+    };
+  }
+
+  /**
    * True when tm1s.cfg sets DisableSandboxing=T. Read from /Configuration
    * because every user may read it; /ActiveConfiguration answers a non-admin
    * with ObjectSecurityNoAdminRights. v12 has no such switch and no such

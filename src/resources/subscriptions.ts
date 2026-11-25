@@ -19,17 +19,27 @@ import {
   UnsubscribeRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type pino from "pino";
-import { tm1Events, type Tm1MutationEvent } from "../lib/tm1-events.js";
+import {
+  changesModel,
+  tm1Events,
+  type Tm1MutationEvent,
+} from "../lib/tm1-events.js";
 
 // URIs whose contents are sensitive to *any* mutation. The server-state
 // resource aggregates counts across cubes/dims/processes/chores/clients —
 // almost any non-safe call can change it.
 const STATE_SENSITIVE_URIS = new Set<string>(["tm1://server/state"]);
 
+// Mutations closer together than this produce one notification: a fan-out
+// tool (bulk upsert, a batch of creates) would otherwise make the client
+// re-read the resource once per request.
+const NOTIFY_COALESCE_MS = 200;
+
 export class SubscriptionRegistry {
   // URIs the client has asked us to push updates for.
   private readonly subscribed = new Set<string>();
   private mutationListener?: ((e: Tm1MutationEvent) => void) | undefined;
+  private notifyTimer?: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly server: McpServer,
@@ -70,6 +80,8 @@ export class SubscriptionRegistry {
       tm1Events.off("mutation", this.mutationListener);
       this.mutationListener = undefined;
     }
+    clearTimeout(this.notifyTimer);
+    this.notifyTimer = undefined;
     this.subscribed.clear();
   }
 
@@ -83,8 +95,18 @@ export class SubscriptionRegistry {
     return this.subscribed.size;
   }
 
-  private onMutation(_e: Tm1MutationEvent): void {
-    // Iterate subscribed URIs and notify those affected by this mutation.
+  private onMutation(e: Tm1MutationEvent): void {
+    // An MDX read or a cell write cannot change the object counts.
+    if (!changesModel(e) || this.notifyTimer) return;
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = undefined;
+      this.notify();
+    }, NOTIFY_COALESCE_MS);
+    this.notifyTimer.unref();
+  }
+
+  private notify(): void {
+    // Iterate subscribed URIs and notify those affected by a mutation.
     // Currently only the aggregate state resource is mutation-sensitive;
     // future entries can branch on e.path / e.method for finer-grained
     // notifications (e.g. tm1://process/{name}/code on /Processes mutations).

@@ -7,7 +7,11 @@ import {
   type ChoreFetchResult,
   type ChoreTaskRef,
 } from "./referenceIndex.js";
-import { tm1Events, type Tm1MutationEvent } from "../tm1-events.js";
+import {
+  changesModel,
+  tm1Events,
+  type Tm1MutationEvent,
+} from "../tm1-events.js";
 import { rethrowIfSystemic } from "../../tm1-client/services/fallback.js";
 
 // Cache-invalidation listener. Wired EXPLICITLY via
@@ -23,17 +27,10 @@ import { rethrowIfSystemic } from "../../tm1-client/services/fallback.js";
 // single tm1_execute_mdx call threw away the whole callgraph index and forced
 // a full rebuild on the next analysis call.
 //
-// Deliberately an allowlist of known-inert paths, not a denylist of
-// code-relevant ones: anything unrecognised keeps invalidating, so a new
-// mutating endpoint is stale-safe by default.
-const INERT_PATHS = [/\/ExecuteMDX/i, /\/Cellsets/i, /tm1\.Update/i];
-
-function affectsReferenceGraph(path: string): boolean {
-  return !INERT_PATHS.some((re) => re.test(path));
-}
-
+// The allowlist of inert paths lives with the event (changesModel), shared
+// with the resource-subscription notifier.
 const invalidateOnMutation = (e: Tm1MutationEvent): void => {
-  if (!affectsReferenceGraph(e.path)) return;
+  if (!changesModel(e)) return;
   invalidateCallgraphCache();
 };
 

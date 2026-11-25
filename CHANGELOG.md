@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   process one after the other. Sources that cannot hold the asked-for dimension are skipped: views on
   cubes without it and subsets of other dimensions. Those no longer count as unfetchable objects,
   and a whole-MDX view on such a cube no longer shows up as a computed selector for the dimension.
+- **The `tm1://server/state` resource is cheaper to keep fresh.** Its object counts come from the
+  server (`$count`) instead of five full listings, and a subscribed client is notified once per burst
+  of changes instead of once per request. MDX reads and cell writes, which cannot change the counts,
+  no longer notify at all.
 - **`tm1_search_code` with `tabs` fetches only those procedures.** A search of one tab used to load
   all four from every process.
 - **`tm1_audit_feeders` reads only the consolidated elements of a fed dimension.** The

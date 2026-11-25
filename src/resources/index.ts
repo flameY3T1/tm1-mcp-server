@@ -90,13 +90,9 @@ export function registerAllResources(
       mimeType: "application/json",
     },
     async (uri) => {
-      const [info, cubes, dims, procs, chores, clients] = await Promise.all([
+      const [info, counts] = await Promise.all([
         tm1.server.getInfo(),
-        tm1.cubes.list(),
-        tm1.dimensions.list(),
-        tm1.processes.list(),
-        tm1.chores.list(),
-        tm1.security.listClients(),
+        tm1.server.objectCounts(),
       ]);
       return asJsonContent(uri, {
         connected: tm1.isConnected(),
@@ -106,13 +102,7 @@ export function registerAllResources(
           dataDirectory: info.dataDirectory,
           timeZoneId: info.timeZoneId,
         },
-        counts: {
-          cubes: cubes.length,
-          dimensions: dims.length,
-          processes: procs.length,
-          chores: chores.length,
-          clients: clients.length,
-        },
+        counts,
       });
     },
   );

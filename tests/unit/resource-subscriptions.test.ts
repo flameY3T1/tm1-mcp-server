@@ -53,6 +53,7 @@ describe("R2-05: SubscriptionRegistry", () => {
   let handlers: Map<unknown, (req: unknown) => Promise<unknown>>;
 
   beforeEach(() => {
+    vi.useFakeTimers();
     ({ server, sendResourceUpdated, handlers } = makeServer());
     registry = new SubscriptionRegistry(server, mockLogger);
     registry.install();
@@ -60,8 +61,12 @@ describe("R2-05: SubscriptionRegistry", () => {
 
   afterEach(() => {
     registry.dispose();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  // Notifications are coalesced; this moves past the window.
+  const settle = () => vi.advanceTimersByTimeAsync(250);
 
   it("registers subscribe and unsubscribe handlers", () => {
     expect(handlers.has(SubscribeRequestSchema)).toBe(true);
@@ -91,8 +96,7 @@ describe("R2-05: SubscriptionRegistry", () => {
     await subscribe({ params: { uri: "tm1://server/state" } });
 
     tm1Events.emit("mutation", { method: "POST", path: "/api/v1/Dimensions" });
-    // Give the catch chain a tick to settle (sendResourceUpdated is async).
-    await new Promise((r) => setImmediate(r));
+    await settle();
 
     expect(sendResourceUpdated).toHaveBeenCalledOnce();
     expect(sendResourceUpdated).toHaveBeenCalledWith({
@@ -113,8 +117,36 @@ describe("R2-05: SubscriptionRegistry", () => {
     await subscribe({ params: { uri: "tm1://process/Foo/code" } });
 
     tm1Events.emit("mutation", { method: "POST", path: "/api/v1/Processes" });
-    await new Promise((r) => setImmediate(r));
+    await settle();
 
+    expect(sendResourceUpdated).not.toHaveBeenCalled();
+  });
+
+  it("sends one notification for a burst of mutations", async () => {
+    const subscribe = handlers.get(SubscribeRequestSchema)!;
+    await subscribe({ params: { uri: "tm1://server/state" } });
+
+    for (let i = 0; i < 5; i++) {
+      tm1Events.emit("mutation", { method: "POST", path: "/api/v1/Cubes" });
+    }
+    await settle();
+    expect(sendResourceUpdated).toHaveBeenCalledOnce();
+
+    tm1Events.emit("mutation", { method: "POST", path: "/api/v1/Cubes" });
+    await settle();
+    expect(sendResourceUpdated).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores MDX reads and cell writes, which cannot change the counts", async () => {
+    const subscribe = handlers.get(SubscribeRequestSchema)!;
+    await subscribe({ params: { uri: "tm1://server/state" } });
+
+    tm1Events.emit("mutation", { method: "POST", path: "/api/v1/ExecuteMDX" });
+    tm1Events.emit("mutation", {
+      method: "POST",
+      path: "/api/v1/Cubes('Sales')/tm1.Update",
+    });
+    await settle();
     expect(sendResourceUpdated).not.toHaveBeenCalled();
   });
 
@@ -136,7 +168,7 @@ describe("R2-05: SubscriptionRegistry", () => {
         path: "/api/v1/Cubes('Sales')",
       });
     }).not.toThrow();
-    await new Promise((r) => setImmediate(r));
+    await settle();
     expect(mockLogger.warn).toHaveBeenCalled();
   });
 });
