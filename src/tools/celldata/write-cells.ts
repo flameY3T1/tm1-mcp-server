@@ -8,10 +8,14 @@ import { defineTool } from "../define-tool.js";
 import { memberRef } from "./member-ref.js";
 import { resolveCellAddress, sandboxPosition } from "../../lib/cell-address.js";
 import { tm1NameEquals } from "../../lib/tm1-name.js";
+import { mapWithConcurrency } from "../../lib/concurrency.js";
 import {
   requireModelCube,
   resolveWriteSandbox,
 } from "../../lib/sandbox-policy.js";
+
+// Consolidation probes in flight at once, one per hierarchy of the write.
+const PROBE_CONCURRENCY = 8;
 
 export const registerWriteCells = defineTool({
   name: "tm1_write_cells",
@@ -143,30 +147,36 @@ export const registerWriteCells = defineTool({
       });
     }
 
-    const consolidated: string[] = [];
-    for (const { dimension, hierarchy, names } of byHierarchy.values()) {
-      try {
-        const hits = await tm1Client.elements.consolidatedAmong(
-          dimension,
-          hierarchy,
-          [...names],
-        );
-        for (const hit of hits) consolidated.push(`${dimension}:${hit}`);
-      } catch (e) {
-        // Fail closed. A probe that did not answer is not evidence that the
-        // coordinates are leaves, and the tool promises every coordinate is
-        // checked before anything is sent — so an unanswered probe stops the
-        // write instead of reading as "no consolidations found".
-        throw new TM1Error({
-          code: e instanceof TM1Error ? e.code : "TM1_ERROR",
-          message: `Could not check the elements of ${dimension}:${hierarchy} for consolidations: ${e instanceof Error ? e.message : String(e)}. Nothing was sent.`,
-          hint: "Verify the dimension and hierarchy names — in `dimensions` and in any qualified element reference — then retry. Use tm1_check_writable_coords to inspect the coordinates first.",
-          ...(e instanceof TM1Error && e.httpStatus !== undefined
-            ? { httpStatus: e.httpStatus }
-            : {}),
-        });
-      }
-    }
+    // The hierarchies are independent, so they are checked in parallel;
+    // results and the first failure keep the hierarchy order.
+    const perHierarchy = await mapWithConcurrency(
+      [...byHierarchy.values()],
+      PROBE_CONCURRENCY,
+      async ({ dimension, hierarchy, names }) => {
+        try {
+          const hits = await tm1Client.elements.consolidatedAmong(
+            dimension,
+            hierarchy,
+            [...names],
+          );
+          return hits.map((hit) => `${dimension}:${hit}`);
+        } catch (e) {
+          // Fail closed. A probe that did not answer is not evidence that the
+          // coordinates are leaves, and the tool promises every coordinate is
+          // checked before anything is sent — so an unanswered probe stops the
+          // write instead of reading as "no consolidations found".
+          throw new TM1Error({
+            code: e instanceof TM1Error ? e.code : "TM1_ERROR",
+            message: `Could not check the elements of ${dimension}:${hierarchy} for consolidations: ${e instanceof Error ? e.message : String(e)}. Nothing was sent.`,
+            hint: "Verify the dimension and hierarchy names — in `dimensions` and in any qualified element reference — then retry. Use tm1_check_writable_coords to inspect the coordinates first.",
+            ...(e instanceof TM1Error && e.httpStatus !== undefined
+              ? { httpStatus: e.httpStatus }
+              : {}),
+          });
+        }
+      },
+    );
+    const consolidated = perHierarchy.flat();
 
     if (consolidated.length > 0) {
       throw new TM1Error({
