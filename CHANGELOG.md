@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`tm1_audit_naming` makes fewer and parallel requests.** The `processVariables` scope reads the
+  variables of all processes in one request instead of one per process, and the per-hierarchy
+  element and subset listings and the per-cube view listings run four at a time instead of one
+  after the other. Results are unchanged.
+
 ### Fixed
 
 - **Timeout hints on v12 no longer point at `tm1_list_threads`.** That tool is registered only on

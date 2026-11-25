@@ -103,7 +103,8 @@ function makeAuditNamingClientStub(args: AuditNamingClientStubArgs) {
     dimensions: { list: async () => args.dimensions ?? [] },
     processes: {
       list: async () => args.processes ?? [],
-      getVariables: async (p: string) => args.variables?.[p] ?? [],
+      getAllVariables: async () =>
+        new Map(Object.entries(args.variables ?? {})),
     },
     chores: { list: async () => args.chores ?? [] },
     views: { list: async (cube: string) => args.views?.[cube] ?? [] },
@@ -313,7 +314,10 @@ describe("tm1_audit_naming tool", () => {
       dimensions: {
         list: async () => [{ name: "Big", hierarchies: ["Big"] }],
       },
-      processes: { list: async () => [], getVariables: async () => [] },
+      processes: {
+        list: async () => [],
+        getAllVariables: async () => new Map(),
+      },
       chores: { list: async () => [] },
       views: { list: async () => [] },
       subsets: { list: async () => [] },

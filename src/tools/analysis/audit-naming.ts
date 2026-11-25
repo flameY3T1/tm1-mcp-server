@@ -8,9 +8,14 @@ import {
 } from "../../lib/naming/rules.js";
 import { elementViolationFilter } from "../../lib/naming/odata-filter.js";
 import { isControlName } from "../../lib/control-name.js";
+import { mapWithConcurrency } from "../../lib/concurrency.js";
 import { AuditNamingResultSchema } from "../schemas/items.js";
 import { READ_ONLY } from "../annotations.js";
 import { defineTool } from "../define-tool.js";
+
+// Per-hierarchy / per-cube listings in flight at once. Low because an element
+// scan makes the server filter the whole hierarchy.
+const LIST_CONCURRENCY = 4;
 
 interface Finding {
   objectKind: ObjectKind;
@@ -66,8 +71,8 @@ export const registerAuditNaming = defineTool({
         "Object kinds to audit. Default: cubes, dimensions, hierarchies, elements, " +
           "processes, chores. Element scan is per (dimension, hierarchy), paginated via " +
           "$top/$skip; oversized hierarchies are truncated at maxElementsPerDim and " +
-          "reported in elementsTruncated. 'processVariables' triggers per-process variable " +
-          "scans; 'views'/'subsets' do per-cube/per-hier listings.",
+          "reported in elementsTruncated. 'processVariables' reads all variables in one " +
+          "request; 'views'/'subsets' do per-cube/per-hier listings.",
       ),
     includeControl: z
       .boolean()
@@ -256,57 +261,64 @@ export const registerAuditNaming = defineTool({
     let totalElementsInScope = 0;
     if (want("elements") && dimensionsForChildren) {
       let elemCount = 0;
-      for (const d of dimensionsForChildren) {
-        for (const h of d.hierarchies) {
-          const {
-            names,
-            total,
-            scanned: scannedHere,
-            truncated,
-          } = await tm1Client.elements.scanElementNames(d.name, h, {
+      const pairs = dimensionsForChildren.flatMap((d) =>
+        d.hierarchies.map((h) => ({ d, h })),
+      );
+      const scans = await mapWithConcurrency(
+        pairs,
+        LIST_CONCURRENCY,
+        ({ d, h }) =>
+          tm1Client.elements.scanElementNames(d.name, h, {
             pageSize: elementsPageSize,
             maxScan: maxElementsPerDim,
             filter: elementViolationFilter(),
             ...(d.elementCounts?.[h] !== undefined
               ? { scopeTotal: d.elementCounts[h] }
               : {}),
-          });
-          totalElementsInScope += total;
-          // `scanned` counts what was EXAMINED, which is now the whole
-          // hierarchy — the server applied the rules to every element and
-          // returned the candidates. Counting the candidates instead would
-          // report "5 elements scanned" for a 171k dimension with 5
-          // offenders.
-          elemCount += scannedHere;
-          for (const name of names) {
-            addIfInvalid(name, "element", `${d.name} / ${h}`);
-          }
-          if (truncated) {
-            elementsTruncated.push({
-              dimension: d.name,
-              hierarchy: h,
-              elementCount: total,
-              scannedCount: scannedHere,
-            });
-          }
+          }),
+      );
+      pairs.forEach(({ d, h }, i) => {
+        const { names, total, scanned: scannedHere, truncated } = scans[i]!;
+        totalElementsInScope += total;
+        // `scanned` counts what was EXAMINED, which is now the whole
+        // hierarchy — the server applied the rules to every element and
+        // returned the candidates. Counting the candidates instead would
+        // report "5 elements scanned" for a 171k dimension with 5
+        // offenders.
+        elemCount += scannedHere;
+        for (const name of names) {
+          addIfInvalid(name, "element", `${d.name} / ${h}`);
         }
-      }
+        if (truncated) {
+          elementsTruncated.push({
+            dimension: d.name,
+            hierarchy: h,
+            elementCount: total,
+            scannedCount: scannedHere,
+          });
+        }
+      });
       scanned.elements = elemCount;
     }
 
     // ── Subsets (per dim/hier list) ────────────────────────────────────
     if (want("subsets") && dimensionsForChildren) {
       let count = 0;
-      for (const d of dimensionsForChildren) {
-        for (const h of d.hierarchies) {
-          const subs = await tm1Client.subsets.list(d.name, h);
-          for (const s of subs) {
-            if (!includeControl && isControlName(s.name)) continue;
-            count++;
-            addIfInvalid(s.name, "subset", `${d.name} / ${h}`);
-          }
+      const pairs = dimensionsForChildren.flatMap((d) =>
+        d.hierarchies.map((h) => ({ d, h })),
+      );
+      const lists = await mapWithConcurrency(
+        pairs,
+        LIST_CONCURRENCY,
+        ({ d, h }) => tm1Client.subsets.list(d.name, h),
+      );
+      pairs.forEach(({ d, h }, i) => {
+        for (const s of lists[i]!) {
+          if (!includeControl && isControlName(s.name)) continue;
+          count++;
+          addIfInvalid(s.name, "subset", `${d.name} / ${h}`);
         }
-      }
+      });
       scanned.subsets = count;
     }
 
@@ -324,9 +336,10 @@ export const registerAuditNaming = defineTool({
     }
     if (want("processVariables")) {
       let count = 0;
+      const byProcess =
+        await tm1Client.processes.getAllVariables(includeControl);
       for (const p of processNames) {
-        const vars = await tm1Client.processes.getVariables(p);
-        for (const v of vars) {
+        for (const v of byProcess.get(p) ?? []) {
           count++;
           addIfInvalid(v.name, "processVariable", p);
         }
@@ -351,14 +364,18 @@ export const registerAuditNaming = defineTool({
         ? cubes
         : cubes.filter((c) => !isControlName(c.name));
       let count = 0;
-      for (const c of filteredCubes) {
-        const views = await tm1Client.views.list(c.name);
-        for (const v of views) {
+      const lists = await mapWithConcurrency(
+        filteredCubes,
+        LIST_CONCURRENCY,
+        (c) => tm1Client.views.list(c.name),
+      );
+      filteredCubes.forEach((c, i) => {
+        for (const v of lists[i]!) {
           if (!includeControl && isControlName(v.name)) continue;
           count++;
           addIfInvalid(v.name, "view", c.name);
         }
-      }
+      });
       scanned.views = count;
     }
 
