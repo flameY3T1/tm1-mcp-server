@@ -639,9 +639,13 @@ export class ProcessService {
    * With `top` set the cap is pushed server-side ($top + $orderby=Name for
    * stable ordering + $count=true) and the return carries the server-side
    * total matching the filter so callers can report truncation honestly.
+   *
+   * `tabs` limits the fetch to those procedures; the others come back "".
    */
   async getAllCode(
     includeControl?: boolean,
+    top?: undefined,
+    tabs?: ReadonlyArray<keyof ProcessCode>,
   ): Promise<Array<ProcessCode & { name: string; hasSecurityAccess: boolean }>>;
   async getAllCode(
     includeControl: boolean,
@@ -654,6 +658,12 @@ export class ProcessService {
   async getAllCode(
     includeControl = false,
     top?: number,
+    tabs: ReadonlyArray<keyof ProcessCode> = [
+      "prolog",
+      "metadata",
+      "data",
+      "epilog",
+    ],
   ): Promise<
     | Array<ProcessCode & { name: string; hasSecurityAccess: boolean }>
     | {
@@ -666,7 +676,10 @@ export class ProcessService {
     const filter = includeControl ? "" : "&$filter=not startswith(Name,'}')";
     const cap =
       top !== undefined ? `&$orderby=Name&$top=${top}&$count=true` : "";
-    const path = `/api/v1/Processes?$select=Name,PrologProcedure,MetadataProcedure,DataProcedure,EpilogProcedure,HasSecurityAccess${filter}${cap}`;
+    const procedures = tabs
+      .map((t) => `${t[0]!.toUpperCase()}${t.slice(1)}Procedure`)
+      .join(",");
+    const path = `/api/v1/Processes?$select=Name,${procedures},HasSecurityAccess${filter}${cap}`;
     const response = await this.http.request<{
       "@odata.count"?: number;
       value: Array<{

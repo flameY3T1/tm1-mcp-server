@@ -125,7 +125,11 @@ export const registerSearchCode = defineTool({
     const regex = compileUserRegex(pattern, flags);
 
     const searchTabs = tabs && tabs.length > 0 ? tabs : ALL_TABS;
-    const all = await tm1Client.processes.getAllCode(includeControl);
+    const all = await tm1Client.processes.getAllCode(
+      includeControl,
+      undefined,
+      searchTabs,
+    );
 
     if (groupBy) {
       // Aggregate mode: count every matching line, grouped by process or tab.

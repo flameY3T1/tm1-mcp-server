@@ -552,6 +552,20 @@ describe("TM1Client – Process Execution Methods", () => {
   });
 
   describe("TM1Client – getAllCode security access", () => {
+    it("fetches only the requested tabs and leaves the others empty", async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockResponse({ value: [{ Name: "proc.a", DataProcedure: "d" }] }),
+      );
+
+      const rows = await client.processes.getAllCode(false, undefined, [
+        "data",
+      ]);
+
+      const url = decodeURIComponent(String(fetchSpy.mock.calls[0][0]));
+      expect(url).toContain("$select=Name,DataProcedure,HasSecurityAccess");
+      expect(rows[0]).toMatchObject({ data: "d", prolog: "", epilog: "" });
+    });
+
     it("selects HasSecurityAccess and maps it onto each row", async () => {
       fetchSpy.mockResolvedValueOnce(
         mockResponse({

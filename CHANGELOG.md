@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variables of all processes in one request instead of one per process, and the per-hierarchy
   element and subset listings and the per-cube view listings run four at a time instead of one
   after the other. Results are unchanged.
+- **`tm1_search_code` with `tabs` fetches only those procedures.** A search of one tab used to load
+  all four from every process.
 
 ### Fixed
 
