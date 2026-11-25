@@ -1,10 +1,10 @@
-import type {
-  ReferenceIndex,
-  ChoreTaskRef,
-  CallParamResolution,
-} from "./referenceIndex.js";
+import type { ReferenceIndex, ChoreTaskRef } from "./referenceIndex.js";
 import type { CallGraphNode, EffectiveValue } from "./callGraph.js";
-import { buildCallGraph } from "./callGraph.js";
+import {
+  buildCallGraph,
+  buildInitialEnv,
+  resolveEdgeParam,
+} from "./callGraph.js";
 
 export interface ChoreTaskTree {
   step: number;
@@ -94,51 +94,5 @@ function propagateNewRootEnv(root: CallGraphNode, index: ReferenceIndex): void {
   };
   if (root.env) {
     walk(root, root.env);
-  }
-}
-
-// Local copies of two helpers from callGraph.ts — keeps the module free of
-// new exports and preserves the existing public surface. Small and stable.
-function buildInitialEnv(
-  procName: string,
-  index: ReferenceIndex,
-): Map<string, EffectiveValue> {
-  const env = new Map<string, EffectiveValue>();
-  const params = index.processParams.get(procName.toLowerCase()) ?? [];
-  const defaults = index.processDefaults.get(procName.toLowerCase());
-  for (const p of params) {
-    const def = defaults?.get(p);
-    env.set(
-      p.toLowerCase(),
-      def !== undefined
-        ? { kind: "literal", value: def }
-        : { kind: "unknown", viaParam: p },
-    );
-  }
-  return env;
-}
-
-function resolveEdgeParam(
-  res: CallParamResolution,
-  parentEnv: Map<string, EffectiveValue>,
-): EffectiveValue {
-  switch (res.kind) {
-    case "literal":
-      return { kind: "literal", value: res.value };
-    case "dynamic":
-      return { kind: "dynamic" };
-    case "passthrough": {
-      const up = parentEnv.get(res.paramName.toLowerCase());
-      if (!up) {
-        return { kind: "unknown", viaParam: res.paramName };
-      }
-      if (up.kind === "literal") {
-        return up;
-      }
-      if (up.kind === "unknown") {
-        return { kind: "unknown", viaParam: up.viaParam };
-      }
-      return { kind: "dynamic" };
-    }
   }
 }

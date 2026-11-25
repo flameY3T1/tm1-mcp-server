@@ -158,7 +158,7 @@ export function resolveEdgeParam(
 }
 
 /** Initial env for a process: its declared params, filled with defaults if known, else unknown. */
-function buildInitialEnv(
+export function buildInitialEnv(
   procName: string,
   index: ReferenceIndex,
 ): Map<string, EffectiveValue> {

@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tm1_audit_feeders` reads only the consolidated elements of a fed dimension.** The
   `feeder_to_consolidated` check loaded every element with its type; it now lets the server filter
   to `Type eq 3`, so a large dimension costs its consolidations, not its leaves.
+- **`tm1_analyze_chore_graph` reports `unresolvedCalls` per node**, as `tm1_analyze_callgraph`
+  already did: calls whose target process could not be resolved statically, with the snippet masked
+  like the rest. Both tools now share one serializer, so their secret masking cannot drift apart.
 
 ### Fixed
 

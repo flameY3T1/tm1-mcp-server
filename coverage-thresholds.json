@@ -17,20 +17,21 @@
     "column getters (mostly uncovered). Both changed the DENOMINATOR without",
     "changing which code is exercised \u2014 functions dipped 60 -> 57 on the first,",
     "then climbed to 63 on the second, which is why the floor lands at 61.",
-    "2026-09-26: deleting the unused rule linter (687 lines, ~12% covered) lifted every metric past the slack; floors raised to the ratchet's numbers."
+    "2026-09-26: deleting the unused rule linter (687 lines, ~12% covered) lifted every metric past the slack; floors raised to the ratchet's numbers.",
+    "2026-11-25: deleting dead callgraph helpers and the duplicated mask/serialize code lifted branches past the slack; floors raised to the ratchet's numbers."
   ],
   "floors": {
-    "lines": 74,
-    "statements": 73,
-    "functions": 68,
-    "branches": 64
+    "lines": 76,
+    "statements": 75,
+    "functions": 70,
+    "branches": 67
   },
   "slack": 5,
   "headroomPoints": 2,
   "target": {
-    "lines": 75,
+    "lines": 76,
     "statements": 75,
     "functions": 70,
-    "branches": 64
+    "branches": 67
   }
 }
