@@ -29,6 +29,40 @@ export class SubsetService {
   }
 
   /**
+   * Public then private subset names of every hierarchy, in one request,
+   * keyed `dimension|hierarchy`. Answers 200 on v11 and v12 (measured
+   * 2026-11-25). Errors propagate; `list()` is the per-hierarchy path.
+   * GET /api/v1/Dimensions?$expand=Hierarchies($expand=Subsets,PrivateSubsets)
+   */
+  async listAllNames(): Promise<Map<string, string[]>> {
+    const r = await this.http.request<{
+      value: Array<{
+        Name: string;
+        Hierarchies: Array<{
+          Name: string;
+          Subsets?: Array<{ Name: string }>;
+          PrivateSubsets?: Array<{ Name: string }>;
+        }>;
+      }>;
+    }>(
+      "GET",
+      "/api/v1/Dimensions?$select=Name&$expand=Hierarchies($select=Name;$expand=Subsets($select=Name),PrivateSubsets($select=Name))",
+    );
+    const out = new Map<string, string[]>();
+    for (const d of r.value) {
+      for (const h of d.Hierarchies) {
+        out.set(
+          `${d.Name}|${h.Name}`,
+          [...(h.Subsets ?? []), ...(h.PrivateSubsets ?? [])].map(
+            (s) => s.Name,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  /**
    * List public + private subsets of a hierarchy.
    * GET /api/v1/Dimensions('{d}')/Hierarchies('{h}')/Subsets|PrivateSubsets
    */

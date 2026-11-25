@@ -65,6 +65,8 @@ interface AuditNamingClientStubArgs {
   elementsByHier?: Record<string, Array<string>>;
   views?: Record<string, Array<{ name: string }>>;
   subsets?: Record<string, Array<{ name: string }>>;
+  /** Serve the one-request listAllNames path; otherwise it rejects, as a refusing server would. */
+  bulk?: boolean;
 }
 
 const ELEMENTS_RE =
@@ -107,10 +109,30 @@ function makeAuditNamingClientStub(args: AuditNamingClientStubArgs) {
         new Map(Object.entries(args.variables ?? {})),
     },
     chores: { list: async () => args.chores ?? [] },
-    views: { list: async (cube: string) => args.views?.[cube] ?? [] },
+    views: {
+      list: async (cube: string) => args.views?.[cube] ?? [],
+      listAllNames: async () => {
+        if (!args.bulk) throw new Error("bundled expand refused");
+        return new Map(
+          Object.entries(args.views ?? {}).map(([c, vs]) => [
+            c,
+            vs.map((v) => v.name),
+          ]),
+        );
+      },
+    },
     subsets: {
       list: async (dim: string, hier: string) =>
         args.subsets?.[`${dim}/${hier}`] ?? [],
+      listAllNames: async () => {
+        if (!args.bulk) throw new Error("bundled expand refused");
+        return new Map(
+          Object.entries(args.subsets ?? {}).map(([k, ss]) => [
+            k.replace("/", "|"),
+            ss.map((x) => x.name),
+          ]),
+        );
+      },
     },
     request,
     elements: elementServiceFrom(request),
@@ -160,6 +182,34 @@ describe("tm1_audit_naming tool", () => {
     registerAuditNaming(fake.server, tm1);
     expect(fake.getName()).toBe("tm1_audit_naming");
   });
+
+  it.each([false, true])(
+    "flags views and subsets the same way with bulk=%s",
+    async (bulk) => {
+      const fake = makeFakeServer();
+      const tm1 = makeAuditNamingClientStub({
+        productVersion: "11.8.01100",
+        bulk,
+        cubes: [{ name: "Sales" }],
+        dimensions: [{ name: "Product", hierarchies: ["Product"] }],
+        views: { Sales: [{ name: "ok view" }, { name: "bad*view" }] },
+        subsets: { "Product/Product": [{ name: "bad|subset" }] },
+      });
+      registerAuditNaming(fake.server, tm1);
+      const out = parseResult(
+        await fake.getHandler()({ scope: ["views", "subsets"] }),
+      ) as unknown as {
+        scanned: Record<string, number>;
+        findings: Array<{ objectName: string }>;
+      };
+      expect(out.scanned.views).toBe(2);
+      expect(out.scanned.subsets).toBe(1);
+      expect(out.findings.map((f) => f.objectName).sort()).toEqual([
+        "bad*view",
+        "bad|subset",
+      ]);
+    },
+  );
 
   it("returns pass when all objects are clean", async () => {
     const fake = makeFakeServer();

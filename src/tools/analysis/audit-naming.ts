@@ -307,16 +307,21 @@ export const registerAuditNaming = defineTool({
       const pairs = dimensionsForChildren.flatMap((d) =>
         d.hierarchies.map((h) => ({ d, h })),
       );
-      const lists = await mapWithConcurrency(
-        pairs,
-        LIST_CONCURRENCY,
-        ({ d, h }) => tm1Client.subsets.list(d.name, h),
-      );
+      // One request for every hierarchy; should the server refuse the bundled
+      // expand, the per-hierarchy listing answers with its own error handling.
+      const all = await tm1Client.subsets.listAllNames().catch(() => null);
+      const lists = all
+        ? pairs.map(({ d, h }) => all.get(`${d.name}|${h}`) ?? [])
+        : (
+            await mapWithConcurrency(pairs, LIST_CONCURRENCY, ({ d, h }) =>
+              tm1Client.subsets.list(d.name, h),
+            )
+          ).map((subs) => subs.map((s) => s.name));
       pairs.forEach(({ d, h }, i) => {
-        for (const s of lists[i]!) {
-          if (!includeControl && isControlName(s.name)) continue;
+        for (const name of lists[i]!) {
+          if (!includeControl && isControlName(name)) continue;
           count++;
-          addIfInvalid(s.name, "subset", `${d.name} / ${h}`);
+          addIfInvalid(name, "subset", `${d.name} / ${h}`);
         }
       });
       scanned.subsets = count;
@@ -364,16 +369,20 @@ export const registerAuditNaming = defineTool({
         ? cubes
         : cubes.filter((c) => !isControlName(c.name));
       let count = 0;
-      const lists = await mapWithConcurrency(
-        filteredCubes,
-        LIST_CONCURRENCY,
-        (c) => tm1Client.views.list(c.name),
-      );
+      // Same pattern as subsets: one bundled request, per-cube fallback.
+      const all = await tm1Client.views.listAllNames().catch(() => null);
+      const lists = all
+        ? filteredCubes.map((c) => all.get(c.name) ?? [])
+        : (
+            await mapWithConcurrency(filteredCubes, LIST_CONCURRENCY, (c) =>
+              tm1Client.views.list(c.name),
+            )
+          ).map((views) => views.map((v) => v.name));
       filteredCubes.forEach((c, i) => {
-        for (const v of lists[i]!) {
-          if (!includeControl && isControlName(v.name)) continue;
+        for (const name of lists[i]!) {
+          if (!includeControl && isControlName(name)) continue;
           count++;
-          addIfInvalid(v.name, "view", c.name);
+          addIfInvalid(name, "view", c.name);
         }
       });
       scanned.views = count;

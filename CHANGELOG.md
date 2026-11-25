@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`tm1_audit_naming` makes fewer and parallel requests.** The `processVariables` scope reads the
-  variables of all processes in one request instead of one per process, and the per-hierarchy
-  element and subset listings and the per-cube view listings run four at a time instead of one
-  after the other. Results are unchanged.
+  variables of all processes in one request instead of one per process, the `subsets` and `views`
+  scopes read all names in one request each (falling back to the per-hierarchy and per-cube
+  listing if the server refuses it), and the per-hierarchy element scans run four at a time
+  instead of one after the other. Results are unchanged.
 - **`tm1_list_dimensions` with `includeElementStats` lets the server count.** It listed every element
   of every hierarchy with its type and level (218 MB on a 340-dimension model); it now asks for the
   per-type element counts and the level count, three small requests in parallel. The figures are

@@ -24,6 +24,31 @@ export class ViewService {
   constructor(private readonly http: TM1HttpClient) {}
 
   /**
+   * Public then private view names of every cube, in one request, keyed by
+   * cube name. Answers 200 on v11 and v12 (measured 2026-11-25). Errors
+   * propagate; `list()` is the per-cube path with its denial handling.
+   * GET /api/v1/Cubes?$expand=Views,PrivateViews
+   */
+  async listAllNames(): Promise<Map<string, string[]>> {
+    const r = await this.http.request<{
+      value: Array<{
+        Name: string;
+        Views?: Array<{ Name: string }>;
+        PrivateViews?: Array<{ Name: string }>;
+      }>;
+    }>(
+      "GET",
+      "/api/v1/Cubes?$select=Name&$expand=Views($select=Name),PrivateViews($select=Name)",
+    );
+    return new Map(
+      r.value.map((c) => [
+        c.Name,
+        [...(c.Views ?? []), ...(c.PrivateViews ?? [])].map((v) => v.Name),
+      ]),
+    );
+  }
+
+  /**
    * List public + private views on a cube. Each view's MDX is included if it
    * is an MDXView; native views surface with mdx=undefined.
    * GET /api/v1/Cubes('{c}')/Views + /PrivateViews
