@@ -72,7 +72,7 @@ export const registerAuditNaming = defineTool({
           "processes, chores. Element scan is per (dimension, hierarchy), paginated via " +
           "$top/$skip; oversized hierarchies are truncated at maxElementsPerDim and " +
           "reported in elementsTruncated. 'processVariables' reads all variables in one " +
-          "request; 'views'/'subsets' do per-cube/per-hier listings.",
+          "request; 'views'/'subsets' read all names in one request each.",
       ),
     includeControl: z
       .boolean()

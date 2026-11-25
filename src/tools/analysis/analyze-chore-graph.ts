@@ -24,7 +24,7 @@ function maskChoreParams<T extends Record<string, unknown>>(
 export const registerAnalyzeChoreGraph = defineTool({
   name: "tm1_analyze_chore_graph",
   description:
-    "Build downstream call graphs for every task of a TM1 chore. Each task's tree is seeded with the chore's task params (literals) which propagate through ExecuteProcess calls. Returns one tree per task plus the chore's own params per task.",
+    "Build downstream call graphs for every task of a TM1 chore. Each task's tree is seeded with the chore's task params (literals) which propagate through ExecuteProcess calls. Returns one tree per task plus the chore's own params per task. ExecuteProcess/RunProcess calls whose target is not statically resolvable are surfaced per node via `unresolvedCalls`.",
   annotations: READ_ONLY,
   output: ChoreGraphResultSchema,
   input: {

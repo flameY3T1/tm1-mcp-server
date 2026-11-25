@@ -47,7 +47,7 @@ export const registerListDimensions = defineTool({
       .optional()
       .default(false)
       .describe(
-        "Attach `elementStats: { hierarchyName: { total, numeric, consolidated, string, maxLevel } }` per dimension. Single round-trip, payload scales with total element count. Use for double-hierarchy audits and orphan detection. Overrides includeElementCount when set. Default false.",
+        "Attach `elementStats: { hierarchyName: { total, numeric, consolidated, string, maxLevel } }` per dimension. Counted by the server (three small parallel requests), so the payload does not grow with the element count. Use for double-hierarchy audits and orphan detection. Overrides includeElementCount when set. Default false.",
       ),
     includeLastUpdated: z
       .boolean()

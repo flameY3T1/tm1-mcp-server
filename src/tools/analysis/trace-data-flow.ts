@@ -64,7 +64,7 @@ export const registerTraceDataFlow = defineTool({
       .optional()
       .default(true)
       .describe(
-        "When tracing an element, also resolve server-side view/subset datasources (extra fetches). Default true; set false to skip for speed.",
+        "When tracing an element, also resolve server-side view/subset datasources (extra fetches; sources that cannot hold the dimension are skipped). Default true; set false to skip for speed.",
       ),
     resolveComputed: z
       .boolean()
