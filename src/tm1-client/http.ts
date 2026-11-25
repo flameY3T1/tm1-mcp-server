@@ -358,13 +358,17 @@ export class TM1HttpClient {
 
         if (isTimeoutError(error)) {
           const ms = opts?.timeoutMs ?? this.config.requestTimeoutMs;
+          const [listTool, cancelTool] =
+            this.version === 12
+              ? ["tm1_list_jobs", "tm1_cancel_job"]
+              : ["tm1_list_threads", "tm1_cancel_thread"];
           throw new TM1Error({
             code: TM1ErrorCode.LOCK_TIMEOUT,
             message: `Request to ${path} timed out after ${ms}ms`,
             endpoint: path,
             hint: isSafeMethod
-              ? "Query timed out — result set may be too large. Add filters or reduce scope. If a lock is suspected, use tm1_list_threads to diagnose."
-              : "Request timed out — TM1 server may be waiting on a lock held by another session. Use tm1_list_threads to diagnose and cancel the blocking thread.",
+              ? `Query timed out — result set may be too large. Add filters or reduce scope. If a lock is suspected, use ${listTool} to diagnose.`
+              : `Request timed out — TM1 server may be waiting on a lock held by another session. Use ${listTool} to diagnose and ${cancelTool} to stop the blocking operation.`,
           });
         }
 

@@ -157,7 +157,7 @@ export function registerAllPrompts(server: McpServer): void {
           "",
           "1. **State**: `tm1_get_server_state` — connection, version, MTQ/JobQueuing flags, object counts.",
           "2. **Sessions**: `tm1_list_sessions(compact=true)` — named users vs. anonymous count.",
-          "3. **Threads**: `tm1_list_threads` — long-running operations, locks.",
+          "3. **Threads/Jobs**: `tm1_list_threads` on v11, `tm1_list_jobs` on v12 (only the matching tool is registered) — long-running operations, locks.",
           "4. **Recent errors**: `tm1_list_error_logs(top=20)` — newest TI failures.",
           "5. **Server log** (v11 only): `tm1_get_message_log(top=50)` — recent server-level events. Skip on v12, where the tool is not registered.",
           "",

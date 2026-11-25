@@ -358,4 +358,27 @@ describe("TM1HttpClient, cancellable request", () => {
       prefer: undefined,
     });
   });
+
+  it.each([
+    [11, /tm1_list_threads.*tm1_cancel_thread/],
+    [12, /tm1_list_jobs.*tm1_cancel_job/],
+  ] as const)(
+    "names the v%i monitoring tools when a plain request times out",
+    async (version, tools) => {
+      const hang = (c: Call) =>
+        new Promise<Response>((_, reject) => {
+          const signal = c.init.signal as AbortSignal;
+          signal.addEventListener("abort", () =>
+            reject(signal.reason as Error),
+          );
+        });
+      const { client } = setup(version, hang, 50);
+      await expect(
+        client.request("POST", "/api/v1/ExecuteMDX", { MDX: "SELECT" }),
+      ).rejects.toMatchObject({
+        code: "LOCK_TIMEOUT",
+        hint: expect.stringMatching(tools),
+      });
+    },
+  );
 });

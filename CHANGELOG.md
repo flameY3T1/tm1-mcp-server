@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Timeout hints on v12 no longer point at `tm1_list_threads`.** That tool is registered only on
+  v11; v12 has `tm1_list_jobs` and `tm1_cancel_job`. The `LOCK_TIMEOUT` hint of a plain request now
+  names the tools of the connected version, the generic `LOCK_TIMEOUT` hint names both, and the
+  `tm1_health_check` prompt lists both variants.
+
 ## [7.0.0] - 2026-11-18
 
 ### Changed

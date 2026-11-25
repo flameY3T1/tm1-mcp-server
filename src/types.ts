@@ -93,7 +93,7 @@ export function hintForCode(code: TM1ErrorCode | string): string {
     case TM1ErrorCode.CONNECTION_FAILED:
       return "TM1 server unreachable. Verify TM1_BASE_URL/TM1_HOST/TM1_PORT and that the service is running.";
     case TM1ErrorCode.LOCK_TIMEOUT:
-      return "Request timed out — TM1 server may be waiting on an exclusive lock held by another session. Use tm1_list_threads to diagnose. Retry after the blocking operation completes.";
+      return "Request timed out — TM1 server may be waiting on an exclusive lock held by another session. Use tm1_list_threads (v11) or tm1_list_jobs (v12) to diagnose. Retry after the blocking operation completes.";
     case TM1ErrorCode.TM1_ERROR:
       return "Generic TM1 error. Inspect `details` for the raw server message.";
     default:
