@@ -24,6 +24,8 @@ export interface DataSourceEntry {
   sourceName?: string | undefined; // dataSourceNameForServer (source cube/process for TM1CubeView/TM1Process)
   view?: string | undefined;
   subset?: string | undefined;
+  /** The Prolog sets this datasource (see codeDatasource.ts). */
+  setInCode?: boolean;
 }
 
 export type Direction = "upstream" | "downstream" | "both";
@@ -36,6 +38,8 @@ export interface UpstreamWriter {
   datasourceType: string;
   /** For non-cube datasources (ASCII/ODBC/TM1Process/subset): a short source label. */
   externalSource?: string;
+  /** The Prolog sets the datasource; datasourceType and sourceCubes follow it. */
+  datasourceSetInCode?: true;
   /** In-code subset-membership elements this process manipulates (SubsetElementInsert/Add/Delete). */
   elements?: string[];
 }
@@ -46,6 +50,8 @@ export interface DownstreamReader {
   targetCubes: string[];
   /** How the reader accesses the cube: code CellGet, a view datasource, or both. */
   readsVia: "code" | "datasource" | "both";
+  /** The Prolog sets the datasource this reader reads through. */
+  datasourceSetInCode?: true;
   /** In-code subset-membership elements this process manipulates (SubsetElementInsert/Add/Delete). */
   elements?: string[];
 }
@@ -71,6 +77,12 @@ export interface DataFlowResult {
     suppressedIndeterminate?: number;
     /** Processes whose datasource scopes elements via a computed selector (element identity not literally verifiable). */
     computedInProcesses?: string[];
+    /** Datasource views/subsets that could not be read (missing cube, view or subset, or no rights). */
+    datasourceFetchErrors?: Array<{
+      process: string;
+      object: string;
+      message: string;
+    }>;
     /** Honesty marker: what element resolution this result covers. */
     resolution: string;
   };
@@ -88,6 +100,7 @@ interface ProcessIO {
   dsSourceCube?: string;
   /** Label for a non-cube datasource. */
   externalSource?: string;
+  dsSetInCode: boolean;
 }
 
 const lc = (s: string): string => s.toLowerCase();
@@ -110,6 +123,7 @@ function buildProcessIO(
         readsViaCode: false,
         readsViaDatasource: false,
         dsType: "None",
+        dsSetInCode: false,
       };
       io.set(key, e);
     }
@@ -120,6 +134,7 @@ function buildProcessIO(
   for (const ds of dsList) {
     const e = get(ds.name);
     e.dsType = ds.type;
+    e.dsSetInCode = ds.setInCode === true;
     if (ds.type === "TM1CubeView" && ds.sourceName) {
       const cubeLc = lc(ds.sourceName);
       e.reads.add(cubeLc);
@@ -255,6 +270,9 @@ export function traceDataFlow(
         process: e.orig,
         targetCubes,
         readsVia,
+        ...(e.dsSetInCode && e.readsViaDatasource
+          ? { datasourceSetInCode: true as const }
+          : {}),
         ...(elements.length ? { elements } : {}),
       });
     }
@@ -277,6 +295,7 @@ export function traceDataFlow(
         sourceCubes,
         datasourceType: e.dsType,
         ...(e.externalSource ? { externalSource: e.externalSource } : {}),
+        ...(e.dsSetInCode ? { datasourceSetInCode: true as const } : {}),
         ...(elements.length ? { elements } : {}),
       });
     }
@@ -384,7 +403,7 @@ export function traceDataFlow(
       .map(([proc]) => proc)
       .sort((a, b) => a.localeCompare(b));
 
-    const fetchErrorCount = opts.datasourceMembership?.fetchErrors.length ?? 0;
+    const datasourceFetchErrors = opts.datasourceMembership?.fetchErrors ?? [];
 
     result.element = {
       dimension,
@@ -393,10 +412,11 @@ export function traceDataFlow(
       ...(unresolvedInProcesses.length ? { unresolvedInProcesses } : {}),
       ...(suppressedIndeterminate ? { suppressedIndeterminate } : {}),
       ...(computedInProcesses.length ? { computedInProcesses } : {}),
+      ...(datasourceFetchErrors.length ? { datasourceFetchErrors } : {}),
       resolution:
-        "access from in-code subset usage (view-assign/zero-out/loop) + datasource; stored view/subset datasources resolved (native-title/static exact, MDX by literal member); computed selectors (TM1FILTERBY*/DESCENDANTS/…) flagged in computedInProcesses, not resolved; 'indeterminate' = built but not classifiable, not evidence the element goes untouched." +
-        (fetchErrorCount
-          ? ` (${fetchErrorCount} datasource object(s) could not be fetched — results may be incomplete)`
+        "access from in-code subset usage (view-assign/zero-out/loop) + datasource; view/subset datasources, stored or set in the Prolog, resolved (native-title/static exact, MDX by literal member); computed selectors (TM1FILTERBY*/DESCENDANTS/…) flagged in computedInProcesses, not resolved; 'indeterminate' = built but not classifiable, not evidence the element goes untouched." +
+        (datasourceFetchErrors.length
+          ? ` (${datasourceFetchErrors.length} datasource object(s) could not be read, see datasourceFetchErrors)`
           : ""),
     };
   }

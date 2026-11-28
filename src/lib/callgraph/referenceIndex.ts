@@ -11,6 +11,10 @@ import {
 } from "./variableEnv.js";
 import { rethrowIfSystemic } from "../../tm1-client/services/fallback.js";
 import { extractSubsetUsage, type SubsetUsage } from "./subsetUsage.js";
+import {
+  extractCodeDatasource,
+  type CodeDatasource,
+} from "./codeDatasource.js";
 import { TI_VAR } from "../ti-identifier.js";
 
 // ─── Argument-Index Auto-Derivation ──────────────────────────────────────────
@@ -154,6 +158,8 @@ export interface ReferenceIndex {
   processDefaults: Map<string, Map<string, string>>;
   /** Chore name (lowercased) → ordered task list. */
   choreTasks: Map<string, ChoreTaskRef[]>;
+  /** Process name (lowercased) → the datasource its Prolog sets, if any. */
+  codeDatasourceByProcess: Map<string, CodeDatasource>;
 }
 
 // ─── Helpers (subset of rulesLinter/tiServerLinter internals) ────────────────
@@ -593,6 +599,7 @@ export async function buildReferenceIndex(
     UnresolvedElementRef[]
   >();
   const subsetUsageByProcess = new Map<string, Map<string, SubsetUsage>>();
+  const codeDatasourceByProcess = new Map<string, CodeDatasource>();
 
   const pushTi = (
     sourceName: string,
@@ -678,6 +685,8 @@ export async function buildReferenceIndex(
       p.name.toLowerCase(),
       extractSubsetUsage(combinedText, env),
     );
+    const cd = extractCodeDatasource(p.prolog, p.parameters ?? []);
+    if (cd) codeDatasourceByProcess.set(p.name.toLowerCase(), cd);
   }
 
   for (const c of cubes) {
@@ -772,6 +781,7 @@ export async function buildReferenceIndex(
     processParams,
     processDefaults,
     choreTasks,
+    codeDatasourceByProcess,
   };
 }
 

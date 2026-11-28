@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { buildIndexFromTM1 } from "../../lib/callgraph/tm1-adapter.js";
 import { traceDataFlow } from "../../lib/callgraph/dataFlow.js";
+import { applyCodeDatasources } from "../../lib/callgraph/codeDatasource.js";
 import {
   buildDatasourceMembership,
   type DatasourceMembership,
@@ -24,10 +25,11 @@ export const registerTraceDataFlow = defineTool({
     "downstream: processes that READ the cube and which cubes they WRITE to (where the data flows next).",
     "upstream: processes that WRITE the cube and where they SOURCE data (read cubes + datasource).",
     "Combines code-level CellGet/CellPut/DB access with each process's datasource, so view-sourced reads",
-    "(a TM1CubeView datasource with no CellGet in the code) are caught too. Read-only.",
+    "(a TM1CubeView datasource with no CellGet in the code) are caught too, also when the Prolog sets the datasource (DataSourceType, DatasourceNameForServer, …; marked datasourceSetInCode).",
+    "A datasource the Prolog sets from a parameter or a computed value is listed in unresolvedDatasources, not guessed. Read-only.",
     "Pass element+dimension to also get which processes touch that element via in-code subset-membership calls.",
     "Each touching process is tagged access=source|write|zero-out|indeterminate so a zero-out is not mistaken for a read-source.",
-    "Element tracing also resolves stored view/subset datasources (native-view titles + static subsets exactly; MDX views/subsets by literal member; computed selectors are flagged, not resolved).",
+    "Element tracing also resolves view/subset datasources (native-view titles + static subsets exactly; MDX views/subsets by literal member; computed selectors are flagged, not resolved).",
     "With resolveComputed=true, computed native-view axis selectors are resolved to exact members (via 'view-native-computed'); otherwise they stay flagged in computedInProcesses.",
   ],
   annotations: READ_ONLY,
@@ -116,10 +118,14 @@ export const registerTraceDataFlow = defineTool({
         ],
       };
     }
-    const [index, dsList] = await Promise.all([
+    const [index, storedDs] = await Promise.all([
       buildIndexFromTM1(tm1Client, { includeControl }),
       tm1Client.processes.listDataSources(includeControl),
     ]);
+    // What each process really reads: the stored datasource, overlaid with
+    // the one its Prolog sets.
+    const { effective: dsList, unresolved: unresolvedDatasources } =
+      applyCodeDatasources(storedDs, index.codeDatasourceByProcess);
 
     let datasourceMembership: DatasourceMembership | undefined;
     if (element && dimension && resolveDatasourceMembership) {
@@ -199,12 +205,16 @@ export const registerTraceDataFlow = defineTool({
       rows && rows.length > limit ? rows.slice(0, limit) : rows;
     const truncated =
       (flow.upstream?.length ?? 0) > limit ||
-      (flow.downstream?.length ?? 0) > limit;
+      (flow.downstream?.length ?? 0) > limit ||
+      unresolvedDatasources.length > limit;
 
     const payload = {
       ...flow,
       ...(flow.upstream ? { upstream: clip(flow.upstream) } : {}),
       ...(flow.downstream ? { downstream: clip(flow.downstream) } : {}),
+      ...(unresolvedDatasources.length
+        ? { unresolvedDatasources: clip(unresolvedDatasources) }
+        : {}),
       ...(truncated ? { truncated } : {}),
       ...(hint ? { hint } : {}),
     };

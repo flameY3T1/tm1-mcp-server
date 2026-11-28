@@ -58,6 +58,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v11. The per-request fallback for a server without `$batch` is gone: both supported versions
   have it, and a refused envelope now surfaces as the TM1 error instead of silently re-running
   the writes one by one.
+- **`tm1_trace_data_flow` follows a datasource the Prolog sets.** It read only the stored datasource,
+  so a process that assigns `DataSourceType`, `DatasourceNameForServer` and `DatasourceCubeview` in
+  its Prolog was invisible as a reader of that cube (45 of 200 processes on a test server do this,
+  most of Bedrock among them). Constant values, also built through local variables and `|`, now
+  count as the process's datasource, in the cube flow and in element tracing, and are marked
+  `datasourceSetInCode`. A value from a parameter or a computed expression is listed in the new
+  `unresolvedDatasources`, with process, variable and expression, rather than guessed from a
+  default. View and subset datasources that could not be read are now named in
+  `element.datasourceFetchErrors` instead of only counted.
 - **`tm1_bulk_upsert_elements` checks the components before it writes anything.** TM1 refuses a
   component that does not exist, a String component and an element in its own subtree only in the
   components step, after the consolidations ahead of it were already rebuilt (measured on 11.8 and

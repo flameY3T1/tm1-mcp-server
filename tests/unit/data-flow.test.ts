@@ -45,6 +45,7 @@ function index(refs: TmReference[]): ReferenceIndex {
     processParams: new Map(),
     processDefaults: new Map(),
     choreTasks: new Map(),
+    codeDatasourceByProcess: new Map(),
   };
 }
 
@@ -214,7 +215,7 @@ describe("traceDataFlow — element filter", () => {
         },
       ],
       resolution:
-        "access from in-code subset usage (view-assign/zero-out/loop) + datasource; stored view/subset datasources resolved (native-title/static exact, MDX by literal member); computed selectors (TM1FILTERBY*/DESCENDANTS/…) flagged in computedInProcesses, not resolved; 'indeterminate' = built but not classifiable, not evidence the element goes untouched.",
+        "access from in-code subset usage (view-assign/zero-out/loop) + datasource; view/subset datasources, stored or set in the Prolog, resolved (native-title/static exact, MDX by literal member); computed selectors (TM1FILTERBY*/DESCENDANTS/…) flagged in computedInProcesses, not resolved; 'indeterminate' = built but not classifiable, not evidence the element goes untouched.",
     });
   });
 
@@ -472,8 +473,11 @@ describe("traceDataFlow — element filter incl. datasource membership", () => {
       datasourceMembership: membership,
     });
     expect(flow.element!.resolution).toContain(
-      "(1 datasource object(s) could not be fetched — results may be incomplete)",
+      "(1 datasource object(s) could not be read, see datasourceFetchErrors)",
     );
+    expect(flow.element!.datasourceFetchErrors).toEqual([
+      { process: "P", object: "view C/vX", message: "boom" },
+    ]);
   });
 
   it("scopes computedInProcesses to the traced dimension — cross-dimension computed selectors are excluded", async () => {

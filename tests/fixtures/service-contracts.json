@@ -437,6 +437,15 @@
       },
       "total?": "number"
     },
+    "processes.listDataSources": {
+      "[]": {
+        "name": "string",
+        "sourceName?": "string",
+        "subset?": "string",
+        "type": "string",
+        "view?": "string"
+      }
+    },
     "security.getClient": {
       "@odata.context": "string",
       "Enabled": "boolean",
@@ -773,7 +782,11 @@
           "dimensionName": "string",
           "hierarchyName": "string"
         },
-        "titles[]": "unknown"
+        "titles[]": {
+          "dimensionName": "string",
+          "hierarchyName": "string",
+          "selectedElement": "string"
+        }
       },
       "private": "boolean",
       "type": "string",

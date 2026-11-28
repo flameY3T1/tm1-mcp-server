@@ -47,6 +47,7 @@ function mkIndex(all: TmReference[], procNames: string[]): ReferenceIndex {
     processParams,
     processDefaults: new Map(),
     choreTasks: new Map(),
+    codeDatasourceByProcess: new Map(),
   };
 }
 

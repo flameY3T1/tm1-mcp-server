@@ -285,6 +285,7 @@ export const DataFlowResultSchema = z.object({
         sourceCubes: z.array(z.string()),
         datasourceType: z.string(),
         externalSource: z.string().optional(),
+        datasourceSetInCode: z.literal(true).optional(),
         elements: z.array(z.string()).optional(),
       }),
     )
@@ -295,6 +296,7 @@ export const DataFlowResultSchema = z.object({
         process: z.string(),
         targetCubes: z.array(z.string()),
         readsVia: z.enum(["code", "datasource", "both"]),
+        datasourceSetInCode: z.literal(true).optional(),
         elements: z.array(z.string()).optional(),
       }),
     )
@@ -320,8 +322,23 @@ export const DataFlowResultSchema = z.object({
       unresolvedInProcesses: z.array(z.string()).optional(),
       suppressedIndeterminate: z.number().int().optional(),
       computedInProcesses: z.array(z.string()).optional(),
+      datasourceFetchErrors: z
+        .array(
+          z.object({
+            process: z.string(),
+            object: z.string(),
+            message: z.string(),
+          }),
+        )
+        .optional(),
       resolution: z.string(),
     })
+    .optional(),
+  // A datasource the Prolog sets from a parameter or computed value.
+  unresolvedDatasources: z
+    .array(
+      z.object({ process: z.string(), variable: z.string(), expr: z.string() }),
+    )
     .optional(),
   // True when `limit` clipped the upstream/downstream arrays. `counts` keeps
   // the unclipped totals, so the caller can always see how much was left out.

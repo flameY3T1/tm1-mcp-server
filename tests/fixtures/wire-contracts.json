@@ -506,7 +506,48 @@
       },
       "SuppressEmptyColumns": "boolean",
       "SuppressEmptyRows": "boolean",
-      "Titles[]": "unknown"
+      "Titles[]": {
+        "Selected": {
+          "@odata.etag": "string",
+          "Attributes": {
+            "Caption": "string"
+          },
+          "Index": "number",
+          "Level": "number",
+          "Name": "string",
+          "Type": "string",
+          "UniqueName": "string"
+        },
+        "Subset": {
+          "@odata.etag": "string",
+          "Attributes": {
+            "Caption": "string"
+          },
+          "Expression": "null",
+          "Hierarchy": {
+            "@odata.etag": "string",
+            "Attributes": {
+              "Caption": "string"
+            },
+            "Cardinality": "number",
+            "Dimension": {
+              "@odata.etag": "string",
+              "AllLeavesHierarchyName": "string",
+              "Attributes": {
+                "Caption": "string"
+              },
+              "Name": "string",
+              "UniqueName": "string"
+            },
+            "Name": "string",
+            "Structure": "number",
+            "UniqueName": "string",
+            "Visible": "boolean"
+          },
+          "Name": "string",
+          "UniqueName": "string"
+        }
+      }
     },
     "GET /api/v1/Dimensions": {
       "@odata.context": "string",
@@ -702,6 +743,12 @@
       "value[]": {
         "@odata.etag": "string",
         "DataProcedure?": "string",
+        "DataSource?": {
+          "dataSourceNameForServer?": "string",
+          "subset?": "string",
+          "Type": "string",
+          "view?": "string"
+        },
         "EpilogProcedure?": "string",
         "HasSecurityAccess?": "boolean",
         "MetadataProcedure?": "string",
@@ -1102,7 +1149,7 @@
       "Rows[]?": {},
       "SuppressEmptyColumns?": "boolean",
       "SuppressEmptyRows?": "boolean",
-      "Titles[]?": "unknown"
+      "Titles[]?": {}
     },
     "POST /api/v1/Cubes('*')/Views('*')/tm1.Execute": {
       "@odata.context": "string",
