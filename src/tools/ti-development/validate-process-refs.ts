@@ -10,6 +10,7 @@ import {
 import { READ_ONLY } from "../annotations.js";
 import { ValidateProcessRefsResultSchema } from "../schemas/items.js";
 import { tm1NameKey } from "../../lib/tm1-name.js";
+import { extractStringLiteral } from "../../lib/callgraph/referenceIndex.js";
 import { defineTool } from "../define-tool.js";
 
 interface RefIssue {
@@ -111,11 +112,6 @@ function secondArgText(text: string, openParen: number): string | null {
   return null;
 }
 
-function quotedLiteral(argText: string): string | null {
-  const m = /^\s*'((?:[^']|'')+)'\s*$/.exec(argText);
-  return m ? m[1]!.replace(/''/g, "'") : null;
-}
-
 // Resolve a bare identifier through the process env: only a variable bound to
 // exactly one string literal counts; params, datasource vars, and dynamic
 // bindings return null (unresolvable at parse time).
@@ -167,7 +163,7 @@ function scanArg2(
     // The pattern ends with '(' — its index is the end of the match.
     const argText = secondArgText(text, m.index + m[0].length - 1);
     if (argText === null) continue;
-    const name = quotedLiteral(argText) ?? identLiteral(argText, env);
+    const name = extractStringLiteral(argText) ?? identLiteral(argText, env);
     if (!name || found.has(name)) continue;
     const line = text.slice(0, m.index).split("\n").length;
     found.set(name, {

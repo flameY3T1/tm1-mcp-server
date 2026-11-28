@@ -8,7 +8,8 @@ import {
   resolveExpression,
   type ProcessEnv,
 } from "./variableEnv.js";
-import { splitArgs, extractStringLiteral } from "./referenceIndex.js";
+import { extractStringLiteral } from "./referenceIndex.js";
+import { splitArgs } from "./tokens.js";
 import { classifyAccess } from "./callGraph.js";
 
 export interface ViewUsage {

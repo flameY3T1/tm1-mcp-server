@@ -1,11 +1,4 @@
-// ─── String/comment neutralization ──────────────────────────────────────────
-
-/** Replaces quoted strings with same-length spaces and strips trailing comments. */
-function neutralizeLine(line: string): string {
-  return line
-    .replace(/'[^']*'/g, (s) => " ".repeat(s.length))
-    .replace(/#.*$/, "");
-}
+import { neutralizeLine, splitArgs } from "./tokens.js";
 
 // ─── Phase 1: Bracket extraction & syntax validation ────────────────────────
 
@@ -68,40 +61,6 @@ export function parseBracketDimRefs(content: string): BracketDimRef[] {
 interface DbCall {
   args: string[];
   cubeName: string | null; // null = not a string literal
-}
-
-/** Splits a comma-separated DB() argument string, respecting nested parens and quotes. */
-function splitArgs(argsStr: string): string[] {
-  if (!argsStr.trim()) {
-    return [];
-  }
-  const args: string[] = [];
-  let depth = 0;
-  let inString = false;
-  let current = "";
-
-  for (const ch of argsStr) {
-    if (ch === "'" && !inString) {
-      inString = true;
-      current += ch;
-    } else if (ch === "'" && inString) {
-      inString = false;
-      current += ch;
-    } else if (!inString && ch === "(") {
-      depth++;
-      current += ch;
-    } else if (!inString && ch === ")") {
-      depth--;
-      current += ch;
-    } else if (!inString && depth === 0 && ch === ",") {
-      args.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  args.push(current.trim());
-  return args.filter((a) => a !== "");
 }
 
 /**

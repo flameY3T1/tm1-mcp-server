@@ -1,3 +1,4 @@
+import { neutralizeLine, SECTION_MARKER_RE, splitArgs } from "./tokens.js";
 import { KNOWN_SIGNATURES } from "./tiSignatures.js";
 import { extractDbCalls } from "./rulesLinter.js";
 import { extractBracketLists } from "../feeders/brackets.js";
@@ -157,44 +158,6 @@ export interface ReferenceIndex {
 
 // ─── Helpers (subset of rulesLinter/tiServerLinter internals) ────────────────
 
-function neutralizeLine(line: string): string {
-  return line
-    .replace(/'[^']*'/g, (s) => " ".repeat(s.length))
-    .replace(/#.*$/, "");
-}
-
-export function splitArgs(argsStr: string): string[] {
-  if (!argsStr.trim()) {
-    return [];
-  }
-  const args: string[] = [];
-  let depth = 0;
-  let inStr = false;
-  let cur = "";
-  for (const ch of argsStr) {
-    if (ch === "'" && !inStr) {
-      inStr = true;
-      cur += ch;
-    } else if (ch === "'" && inStr) {
-      inStr = false;
-      cur += ch;
-    } else if (!inStr && ch === "(") {
-      depth++;
-      cur += ch;
-    } else if (!inStr && ch === ")") {
-      depth--;
-      cur += ch;
-    } else if (!inStr && depth === 0 && ch === ",") {
-      args.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  args.push(cur.trim());
-  return args.filter((a) => a !== "");
-}
-
 /** Composite key for the byElement index: dimension + element, both lowercased. */
 export function elementKey(dimension: string, element: string): string {
   return `${dimension.toLowerCase()} ${element.toLowerCase()}`;
@@ -205,8 +168,6 @@ export function extractStringLiteral(arg: string): string | null {
   const m = /^'((?:[^']|'')+)'$/.exec(arg.trim());
   return m ? m[1]!.replace(/''/g, "'") : null;
 }
-
-const SECTION_MARKER_RE = /^57[2345],\d*$/;
 
 function truncateSnippet(line: string): string {
   const t = line.trim();
