@@ -22,7 +22,7 @@
 import { randomUUID } from "node:crypto";
 import type { TM1HttpClient } from "../http.js";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
-import { odataKey } from "./odata-page.js";
+import { escapeOdataLiteral, odataKey } from "./odata-page.js";
 
 // Split a user-supplied file path into segments, rejecting "." / ".." so a
 // crafted name cannot traverse outside the Contents root.
@@ -454,16 +454,15 @@ export class FileService {
           : subs.every((c) => low.includes(c));
       });
     }
-    const escape = (s: string): string => s.replace(/'/g, "''");
     const filters: string[] = [];
     if (opts.startswith) {
       filters.push(
-        `startswith(tolower(Name),tolower('${escape(opts.startswith)}'))`,
+        `startswith(tolower(Name),tolower('${escapeOdataLiteral(opts.startswith)}'))`,
       );
     }
     if (opts.contains && opts.contains.length > 0) {
       const subs = opts.contains.map(
-        (s) => `contains(tolower(Name),tolower('${escape(s)}'))`,
+        (s) => `contains(tolower(Name),tolower('${escapeOdataLiteral(s)}'))`,
       );
       filters.push(`(${subs.join(` ${operator} `)})`);
     }

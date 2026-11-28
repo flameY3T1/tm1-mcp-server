@@ -4,12 +4,7 @@
 import { withSandboxParam } from "../../lib/sandbox-policy.js";
 import type { CellValue, MdxAxis, MdxResult } from "../../types.js";
 import type { TM1HttpClient } from "../http.js";
-
-// TM1 escaping: `]` inside a bracketed identifier is doubled. Cellset IDs are
-// server-generated GUIDs so this is defensive, but keeps the pattern uniform.
-function encId(id: string): string {
-  return id.replace(/]/g, "]]");
-}
+import { odataKey } from "./odata-page.js";
 
 // Best-effort DELETE of a read-path cellset. Cellsets are session-scoped and
 // never auto-expire while keep-alive holds the session open, so a read that
@@ -32,7 +27,7 @@ export async function freeCellset(
     // A cellset opened in a sandbox is freed in it too, as TM1py does.
     await http.request<void>(
       "DELETE",
-      withSandboxParam(`/api/v1/Cellsets('${encId(id)}')`, sandbox),
+      withSandboxParam(`/api/v1/Cellsets('${odataKey(id)}')`, sandbox),
       undefined,
       { timeoutMs: FREE_CELLSET_TIMEOUT_MS },
     );

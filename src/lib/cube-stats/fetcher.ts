@@ -33,6 +33,7 @@
  */
 import type { TM1Client } from "../../tm1-client.js";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
+import { escapeMdxName } from "../mdx.js";
 
 /** Server-side `}StatsByCube` measure labels mapped to stable typed fields. */
 export const KNOWN_METRICS: Record<string, string> = {
@@ -202,7 +203,7 @@ export async function fetchCubeStats(
   const known = statsCubeVerdict.get(tm1Client);
   if (known && known !== "present") throw known;
 
-  const safe = cubeName.replace(/]/g, "]]");
+  const safe = escapeMdxName(cubeName);
   const mdx = [
     "SELECT",
     `  {[}PerfCubes].[}PerfCubes].[${safe}]} ON 0,`,

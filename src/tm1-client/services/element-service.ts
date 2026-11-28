@@ -22,7 +22,7 @@ import type {
 } from "./batch-service.js";
 import type { CellService } from "./cell-service.js";
 import { rethrowIfSystemic } from "./fallback.js";
-import { odataKey } from "./odata-page.js";
+import { escapeOdataLiteral, odataKey } from "./odata-page.js";
 import { escapeMdxName, mdxString } from "../../lib/mdx.js";
 import { tm1NameEquals } from "../../lib/tm1-name.js";
 
@@ -401,7 +401,7 @@ export class ElementService {
     for (let i = 0; i < names.length; i += CONSOLIDATED_PROBE_CHUNK) {
       const clause = names
         .slice(i, i + CONSOLIDATED_PROBE_CHUNK)
-        .map((n) => `Name eq '${n.replace(/'/g, "''")}'`)
+        .map((n) => `Name eq '${escapeOdataLiteral(n)}'`)
         .join(" or ");
       const filter = encodeURIComponent(`Type eq 3 and (${clause})`);
       const page = await this.http.request<{ value: Array<{ Name: string }> }>(
@@ -884,10 +884,9 @@ export class ElementService {
     // Escape `]` → `]]` in every bracketed identifier: an element or dimension
     // named e.g. `Foo]` would otherwise break out of its MDX identifier and
     // shift the read onto arbitrary members (MDX injection).
-    const esc = (s: string): string => s.replace(/]/g, "]]");
-    const dim = esc(dimensionName);
-    const elem = esc(elementName);
-    const hier = esc(hierarchyName);
+    const dim = escapeMdxName(dimensionName);
+    const elem = escapeMdxName(elementName);
+    const hier = escapeMdxName(hierarchyName);
     const ctrlCube = `}ElementAttributes_${dim}`;
     const mdx =
       `SELECT {[}ElementAttributes_${dim}].MEMBERS} ON COLUMNS ` +
@@ -940,10 +939,9 @@ export class ElementService {
       });
     }
     const ctrlCube = `}ElementAttributes_${dimensionName}`;
-    const esc = (s: string): string => s.replace(/]/g, "]]");
     // Qualified for the same reason as getAttributeValues; writeCells passes a
     // `[Dim].[Hier].[Elem]` coordinate through unchanged.
-    const member = `[${esc(dimensionName)}].[${esc(hierarchyName)}].[${esc(elementName)}]`;
+    const member = `[${escapeMdxName(dimensionName)}].[${escapeMdxName(hierarchyName)}].[${escapeMdxName(elementName)}]`;
     await this.cells.writeCells(
       ctrlCube,
       [dimensionName, `}ElementAttributes_${dimensionName}`],

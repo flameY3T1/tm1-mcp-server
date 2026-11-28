@@ -7,6 +7,7 @@ import {
 } from "../../lib/callgraph/datasourceMembership.js";
 import { membersFromAxis } from "../../lib/callgraph/mdxMembers.js";
 import { tm1NameKey } from "../../lib/tm1-name.js";
+import { escapeMdxName } from "../../lib/mdx.js";
 import { DataFlowResultSchema } from "../schemas/items.js";
 import { READ_ONLY } from "../annotations.js";
 import { defineTool } from "../define-tool.js";
@@ -152,7 +153,7 @@ export const registerTraceDataFlow = defineTool({
                   mdxSet: string,
                 ): Promise<string[]> => {
                   const res = await tm1Client.cells.executeMdx(
-                    `SELECT {${mdxSet}} ON 0 FROM [${cube.replace(/\]/g, "]]")}]`,
+                    `SELECT {${mdxSet}} ON 0 FROM [${escapeMdxName(cube)}]`,
                     1,
                   );
                   return membersFromAxis(res, dim);

@@ -6,7 +6,12 @@ import { TM1Error, TM1ErrorCode } from "../../types.js";
 import { compileUserRegex } from "../../lib/safe-regex.js";
 import type { Hierarchy, HierarchyElement } from "../../types.js";
 import type { TM1HttpClient } from "../http.js";
-import { pageClauseList, readNestedCount, odataKey } from "./odata-page.js";
+import {
+  escapeOdataLiteral,
+  pageClauseList,
+  readNestedCount,
+  odataKey,
+} from "./odata-page.js";
 
 // How many levels one nested $expand reaches. TM1 answered 20 on 11.8 and
 // 12.5; a hierarchy deeper than that falls back to the full load.
@@ -88,11 +93,14 @@ export class HierarchyService {
     const filters: string[] = [];
     if (opts?.level !== undefined) filters.push(`Level eq ${opts.level}`);
     if (opts?.levelMax !== undefined) filters.push(`Level le ${opts.levelMax}`);
-    const escapeOdata = (s: string) => s.replace(/'/g, "''");
     if (opts?.nameContains)
-      filters.push(`contains(Name, '${escapeOdata(opts.nameContains)}')`);
+      filters.push(
+        `contains(Name, '${escapeOdataLiteral(opts.nameContains)}')`,
+      );
     if (opts?.nameStartsWith)
-      filters.push(`startswith(Name, '${escapeOdata(opts.nameStartsWith)}')`);
+      filters.push(
+        `startswith(Name, '${escapeOdataLiteral(opts.nameStartsWith)}')`,
+      );
     // elementType pushes down as the ORDINAL, not the name: `Type eq
     // 'Consolidated'` is accepted and matches nothing — silently, which is
     // worse than an error and is why this filter used to run client-side.
