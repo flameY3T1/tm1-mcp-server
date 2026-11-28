@@ -290,7 +290,9 @@ export class DimensionService {
    *
    * The name is always the member TM1 uses (GET DefaultMember). Its label:
    * "defined" (high) when the stored default names it; otherwise derived
-   * (medium): "single_root" or "first_root" with alternatives.roots.
+   * (medium): "single_root" or "first_root" with alternatives.roots, low when
+   * TM1's pick is a stray leaf beside consolidations or the hierarchy is flat
+   * ("index_1").
    * Only when DefaultMember answers 404/empty do the old tiers run on the
    * full element list, ending at insertion-order index 1 (low).
    *
@@ -416,6 +418,10 @@ export class DimensionService {
     const stale = stored
       ? `Stored default member '${stored}' is not in effect (element missing, or the hierarchy was not refreshed). `
       : "";
+    // Unset, TM1 takes the first parentless element in insertion order
+    // (measured on 11.8 and 12.5), which may be a stray leaf. Roots come
+    // highest level first, so the sample leads with the consolidations and
+    // its first entry tells whether the hierarchy has any.
     // shortcut: alternatives list at most ROOT_SAMPLE roots (a flat hierarchy
     // has one per element); raise it if callers need the full set.
     const ROOT_SAMPLE = 50;
@@ -424,10 +430,11 @@ export class DimensionService {
       value: Array<{ Name: string; Level: number }>;
     }>(
       "GET",
-      `${base}/Elements?$select=Name,Level&$filter=not Parents/any()&$count=true&$top=${ROOT_SAMPLE}`,
+      `${base}/Elements?$select=Name,Level&$filter=not Parents/any()&$orderby=Level desc,Index&$count=true&$top=${ROOT_SAMPLE}`,
     );
     const roots = res.value.map((r) => ({ name: r.Name, level: r.Level }));
     const rootCount = res["@odata.count"] ?? roots.length;
+    const sample = `alternatives.roots${rootCount > roots.length ? ` (top ${roots.length} of ${rootCount}, highest level first)` : ""}`;
     if (rootCount === 1) {
       return {
         ...head,
@@ -436,12 +443,31 @@ export class DimensionService {
         warning: `${stale}DefaultMember not maintained — TM1 uses its unique parentless root.`,
       };
     }
+    const topLevel = roots[0]?.level ?? 0;
+    if (topLevel === 0) {
+      return {
+        ...head,
+        source: "index_1",
+        confidence: "low",
+        alternatives: { roots, indexOne: resolved.name },
+        warning: `${stale}DefaultMember not maintained in a flat hierarchy — TM1 uses its first element '${resolved.name}'. That can be intended (a first version or scenario), but set the default or pin the slicer if it is not.`,
+      };
+    }
+    if (resolved.level === 0) {
+      return {
+        ...head,
+        source: "first_root",
+        confidence: "low",
+        alternatives: { roots },
+        warning: `${stale}DefaultMember not maintained — TM1 uses leaf '${resolved.name}', the first parentless element in insertion order, although consolidated roots exist. A view that leaves this dimension out shows that one leaf only. The consolidated candidates lead ${sample}.`,
+      };
+    }
     return {
       ...head,
       source: "first_root",
       confidence: "medium",
       alternatives: { roots },
-      warning: `${stale}DefaultMember not maintained — TM1 uses '${resolved.name}', the first of ${rootCount} parentless roots in hierarchy order. Inspect alternatives.roots${rootCount > roots.length ? ` (first ${roots.length})` : ""} to pick another.`,
+      warning: `${stale}DefaultMember not maintained — TM1 uses '${resolved.name}', the first of ${rootCount} parentless roots in insertion order. Inspect ${sample} to pick another.`,
     };
   }
 

@@ -163,6 +163,63 @@ describe("DimensionService.resolveDefaultMember", () => {
       { name: "a_root", level: 1 },
     ]);
     expect(res.warning).toMatch(/first of 2 parentless roots/);
+    const rootsUrl = decodeURIComponent(
+      String(
+        fetchSpy.mock.calls.find((c) => String(c[0]).includes("Parents"))![0],
+      ),
+    );
+    expect(rootsUrl).toContain("$orderby=Level desc,Index");
+  });
+
+  it("unset default on a stray leaf while consolidations exist: low", async () => {
+    route([
+      [/DefaultMember\?/, () => member("orphan", 0)],
+      [/ExecuteMDX/, () => storedCell("")],
+      [
+        /Elements\?.*not Parents\/any\(\)/,
+        () =>
+          ok({
+            "@odata.count": 2,
+            value: [
+              { Name: "Total", Level: 1 },
+              { Name: "orphan", Level: 0 },
+            ],
+          }),
+      ],
+    ]);
+
+    const res = await client.dimensions.resolveDefaultMember("Region");
+
+    expect(res.resolved).toEqual({ name: "orphan", level: 0 });
+    expect(res.source).toBe("first_root");
+    expect(res.confidence).toBe("low");
+    expect(res.alternatives?.roots[0]).toEqual({ name: "Total", level: 1 });
+    expect(res.warning).toMatch(/leaf 'orphan'.*consolidated roots exist/);
+  });
+
+  it("unset default in a flat hierarchy: index_1, low, may be intended", async () => {
+    route([
+      [/DefaultMember\?/, () => member("Actual", 0)],
+      [/ExecuteMDX/, () => storedCell("")],
+      [
+        /Elements\?.*not Parents\/any\(\)/,
+        () =>
+          ok({
+            "@odata.count": 2,
+            value: [
+              { Name: "Actual", Level: 0 },
+              { Name: "Budget", Level: 0 },
+            ],
+          }),
+      ],
+    ]);
+
+    const res = await client.dimensions.resolveDefaultMember("Version");
+
+    expect(res.source).toBe("index_1");
+    expect(res.confidence).toBe("low");
+    expect(res.alternatives?.indexOne).toBe("Actual");
+    expect(res.warning).toMatch(/flat hierarchy.*can be intended/);
   });
 
   it("stale stored default (element gone) is reported, not trusted", async () => {

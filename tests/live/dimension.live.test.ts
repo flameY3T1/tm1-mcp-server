@@ -568,4 +568,62 @@ describe.skipIf(!LIVE_ENABLED)("live: default member resolution", () => {
       /Stored default member 'a_root' is not in effect/,
     );
   });
+
+  // TM1's own pick is the first parentless element in insertion order.
+  it.each([
+    {
+      shape: "a stray leaf before the total",
+      elements: [
+        { name: "orphan", type: "Numeric" },
+        { name: "x1", type: "Numeric" },
+        {
+          name: "Total",
+          type: "Consolidated",
+          components: [{ name: "x1", weight: 1 }],
+        },
+      ],
+      want: { name: "orphan", source: "first_root", firstRoot: "Total" },
+    },
+    {
+      shape: "a flat hierarchy",
+      elements: [
+        { name: "f1", type: "Numeric" },
+        { name: "f2", type: "Numeric" },
+      ],
+      want: { name: "f1", source: "index_1", firstRoot: "f1" },
+    },
+  ])(
+    "unset over $shape: TM1's pick, labelled low",
+    async ({ elements, want }) => {
+      const D2 = `${SANDBOX}_DIM_DM2`;
+      await h.call("tm1_delete_dimension", { dimensionName: D2, confirm: D2 });
+      await h.ok("tm1_create_dimension", { dimensionName: D2 });
+      try {
+        // One at a time: TM1's pick follows insertion order, which
+        // bulk_upsert_elements does not keep on v12.
+        for (const element of elements)
+          await h.ok("tm1_create_element", {
+            dimensionName: D2,
+            hierarchyName: D2,
+            element,
+          });
+        const r = (
+          await h.ok("tm1_resolve_default_members", {
+            items: [{ dimensionName: D2 }],
+          })
+        ).json.results[0];
+        expect(r).toMatchObject({
+          resolved: { name: want.name, level: 0 },
+          source: want.source,
+          confidence: "low",
+        });
+        expect(r.alternatives.roots[0].name).toBe(want.firstRoot);
+      } finally {
+        await h.call("tm1_delete_dimension", {
+          dimensionName: D2,
+          confirm: D2,
+        });
+      }
+    },
+  );
 });

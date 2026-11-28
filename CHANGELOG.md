@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default (`}HierarchyProperties` on v11, `DefaultMemberName` on v12) to be the one in effect.
   Otherwise the result says `single_root` or `first_root` with `alternatives.roots`, and a stored
   name that TM1 does not apply (element deleted, hierarchy not refreshed) is named in `warning`.
+  Unset, TM1 takes the first parentless element in insertion order. When that is a stray leaf
+  beside consolidated roots, or the hierarchy is flat (`index_1`), the confidence is `low`, and
+  `alternatives.roots` lists the highest levels first.
 - **Timeout hints on v12 no longer point at `tm1_list_threads`.** That tool is registered only on
   v11; v12 has `tm1_list_jobs` and `tm1_cancel_job`. The `LOCK_TIMEOUT` hint of a plain request now
   names the tools of the connected version, the generic `LOCK_TIMEOUT` hint names both, and the
