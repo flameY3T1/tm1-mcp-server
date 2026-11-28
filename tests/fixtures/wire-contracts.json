@@ -624,6 +624,10 @@
       "@odata.count?": "number",
       "value[]": {
         "@odata.etag": "string",
+        "Components[]?": {
+          "@odata.etag": "string",
+          "Name": "string"
+        },
         "Level?": "number",
         "Name": "string",
         "Type?": "string"

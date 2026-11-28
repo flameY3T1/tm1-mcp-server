@@ -713,4 +713,106 @@ describe.skipIf(!LIVE_ENABLED)("live: default member resolution", () => {
       await h.call("tm1_delete_dimension", { dimensionName: D4, confirm: D4 });
     }
   });
+
+  // Type changes TM1 refuses half-way or that drop structure are refused
+  // before anything is written (measured on 11.8 and 12.5).
+  describe("bulk_upsert_elements type changes", () => {
+    const DT = `${SANDBOX}_DIM_TYPE`;
+    const els = async () =>
+      (
+        await raw().request<{
+          value: Array<{
+            Name: string;
+            Type: string;
+            Components?: Array<{ Name: string }>;
+          }>;
+        }>(
+          "GET",
+          `/api/v1/Dimensions('${DT}')/Hierarchies('${DT}')/Elements?$select=Name,Type&$expand=Components($select=Name)`,
+        )
+      ).value;
+
+    beforeAll(async () => {
+      await h.call("tm1_delete_dimension", { dimensionName: DT, confirm: DT });
+      await h.ok("tm1_create_dimension", { dimensionName: DT });
+      await h.ok("tm1_bulk_upsert_elements", {
+        dimensionName: DT,
+        elements: [
+          { name: "Leaf", type: "Numeric" },
+          { name: "Leaf2", type: "Numeric" },
+          {
+            name: "Mid",
+            type: "Consolidated",
+            components: [{ name: "Leaf" }, { name: "Leaf2" }],
+          },
+          { name: "Top", type: "Consolidated", components: [{ name: "Mid" }] },
+        ],
+      });
+    });
+    afterAll(async () => {
+      await h.call("tm1_delete_dimension", { dimensionName: DT, confirm: DT });
+    });
+
+    it("refuses String under a consolidation without creating the rest", async () => {
+      const r = await h.call("tm1_bulk_upsert_elements", {
+        dimensionName: DT,
+        elements: [
+          { name: "New", type: "Numeric" },
+          { name: "Leaf", type: "String" },
+        ],
+      });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("'Leaf' cannot become String while under 'Mid'");
+      const names = (await els()).map((e) => e.Name);
+      expect(names).not.toContain("New");
+      expect((await els()).find((e) => e.Name === "Leaf")?.Type).toBe(
+        "Numeric",
+      );
+    });
+
+    it("a dry run names the children a consolidation would lose, and writes nothing", async () => {
+      const r = await h.ok("tm1_bulk_upsert_elements", {
+        dimensionName: DT,
+        dryRun: true,
+        elements: [
+          { name: "New", type: "Numeric" },
+          {
+            name: "Mid",
+            type: "Consolidated",
+            components: [{ name: "Leaf" }, { name: "New" }],
+          },
+        ],
+      });
+      expect(r.json.plan).toEqual({
+        create: ["New"],
+        update: ["Mid"],
+        typeChanges: [],
+        childrenReplaced: [{ name: "Mid", removed: ["Leaf2"], added: ["New"] }],
+      });
+      expect((await els()).map((e) => e.Name)).not.toContain("New");
+    });
+
+    it("refuses a consolidation losing its children unless allowed", async () => {
+      const refused = await h.call("tm1_bulk_upsert_elements", {
+        dimensionName: DT,
+        elements: [{ name: "Mid", type: "Numeric" }],
+      });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain(
+        "'Mid' would become Numeric and lose its 2 children",
+      );
+
+      const allowed = await h.ok("tm1_bulk_upsert_elements", {
+        dimensionName: DT,
+        allowStructureLoss: true,
+        elements: [{ name: "Mid", type: "Numeric" }],
+      });
+      expect(allowed.json.typeChanges).toEqual([
+        { name: "Mid", from: "Consolidated", to: "Numeric" },
+      ]);
+      const mid = (await els()).find((e) => e.Name === "Mid");
+      expect(mid?.Type).toBe("Numeric");
+      expect(mid?.Components ?? []).toEqual([]);
+    });
+  });
 });

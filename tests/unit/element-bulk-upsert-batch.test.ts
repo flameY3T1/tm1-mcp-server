@@ -214,9 +214,12 @@ describe("ElementService.bulkUpsert — create and $batch path", () => {
       { name: "E1", from: "String", to: "Numeric" },
       { name: "E3", from: "Numeric", to: "String" },
     ]);
-    // E2 is untouched — no pointless write, and no per-element type probe.
+    // E2 is untouched — no pointless write, and no per-element type probe:
+    // the only read is the parents check of E3, which turns String.
     const flat = batches.flat();
-    expect(flat.some((r) => r.method === "GET")).toBe(false);
+    expect(flat.filter((r) => r.method === "GET").map((r) => r.url)).toEqual([
+      "Dimensions('Dim')/Hierarchies('Dim')/Elements('E3')?$select=Name&$expand=Parents($select=Name),Components($select=Name)",
+    ]);
     expect(flat.filter((r) => r.method === "PATCH").map((r) => r.url)).toEqual([
       "Dimensions('Dim')/Hierarchies('Dim')/Elements('E1')",
       "Dimensions('Dim')/Hierarchies('Dim')/Elements('E3')",
@@ -394,6 +397,137 @@ describe("ElementService.bulkUpsert — components checked before writing", () =
     const plain = makeService();
     await plain.svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
     expect(plain.perRequest.map((r) => r.method)).toEqual(["POST"]);
+  });
+});
+
+// What TM1 does on a type change (measured on 11.8 and 12.5): v12 refuses
+// String under a consolidation, v11 builds that impossible state, and a
+// consolidation with children turning Numeric/String loses them silently.
+describe("ElementService.bulkUpsert — type changes checked before writing", () => {
+  const shapes: Record<string, { parents: string[]; kids: string[] }> = {
+    Leaf: { parents: ["Mid"], kids: [] },
+    Mid: { parents: ["Top"], kids: ["Leaf", "Leaf2"] },
+  };
+  const onSub = (r: SubRequest): SubResponse | undefined => {
+    const name = /Elements\('([^']+)'\)/.exec(r.url)?.[1] ?? "";
+    if (r.method === "GET" && r.url.includes("$expand=Parents"))
+      return {
+        id: r.id,
+        status: 200,
+        body: {
+          Parents: (shapes[name]?.parents ?? []).map((Name) => ({ Name })),
+          Components: (shapes[name]?.kids ?? []).map((Name) => ({ Name })),
+        },
+      };
+    if (r.method === "GET" && r.url.includes("/Components"))
+      return {
+        id: r.id,
+        status: 200,
+        body: {
+          value: (shapes[name]?.kids ?? []).map((Name) => ({ Name })),
+        },
+      };
+    return undefined;
+  };
+  const existing = {
+    Leaf: "Numeric",
+    Mid: "Consolidated",
+    Top: "Consolidated",
+  };
+  const writes = (b: SubRequest[][]) =>
+    b.flat().filter((r) => r.method !== "GET");
+
+  it("refuses String under a consolidation, writing nothing", async () => {
+    const { svc, posts, batches } = makeService({ existing, onSub });
+    const err = await svc
+      .bulkUpsert("Dim", "Dim", [
+        { name: "New", type: "Numeric" },
+        { name: "Leaf", type: "String" },
+      ])
+      .catch((e) => e);
+    expect(err).toMatchObject({ code: TM1ErrorCode.VALIDATION_ERROR });
+    expect((err as TM1Error).message).toContain(
+      "'Leaf' cannot become String while under 'Mid'",
+    );
+    // Only the atomic POST that TM1 refused whole: New was not created.
+    expect(posts).toHaveLength(1);
+    expect(writes(batches)).toEqual([]);
+  });
+
+  it("refuses a consolidation losing its children unless allowed", async () => {
+    const refused = makeService({ existing, onSub });
+    const err = await refused.svc
+      .bulkUpsert("Dim", "Dim", [{ name: "Mid", type: "Numeric" }])
+      .catch((e) => e);
+    expect((err as TM1Error).message).toContain(
+      "'Mid' would become Numeric and lose its 2 children (Leaf, Leaf2)",
+    );
+    expect(writes(refused.batches)).toEqual([]);
+
+    const allowed = makeService({ existing, onSub });
+    const res = await allowed.svc.bulkUpsert(
+      "Dim",
+      "Dim",
+      [{ name: "Mid", type: "Numeric" }],
+      { allowStructureLoss: true },
+    );
+    expect(res.typeChanges).toEqual([
+      { name: "Mid", from: "Consolidated", to: "Numeric" },
+    ]);
+    expect(writes(allowed.batches).map((r) => r.body)).toEqual([
+      { Type: "Numeric" },
+    ]);
+  });
+
+  it("a dry run returns the plan and writes nothing", async () => {
+    const { svc, posts, batches, perRequest } = makeService({
+      existing,
+      onSub,
+    });
+    const res = await svc.bulkUpsert(
+      "Dim",
+      "Dim",
+      [
+        { name: "New", type: "Numeric" },
+        {
+          name: "Top",
+          type: "Consolidated",
+          components: [{ name: "New", weight: 1 }],
+        },
+      ],
+      { dryRun: true },
+    );
+    expect(res.plan).toEqual({
+      create: ["New"],
+      update: ["Top"],
+      typeChanges: [],
+      childrenReplaced: [{ name: "Top", removed: [], added: ["New"] }],
+    });
+    expect(posts).toEqual([]);
+    expect(writes(batches)).toEqual([]);
+    expect(perRequest.every((r) => r.method === "GET")).toBe(true);
+  });
+
+  it("a dry run names the children an existing consolidation would lose", async () => {
+    const { svc } = makeService({
+      existing: { ...existing, Leaf2: "Numeric" },
+      onSub,
+    });
+    const res = await svc.bulkUpsert(
+      "Dim",
+      "Dim",
+      [
+        {
+          name: "Mid",
+          type: "Consolidated",
+          components: [{ name: "Leaf", weight: 1 }],
+        },
+      ],
+      { dryRun: true },
+    );
+    expect(res.plan?.childrenReplaced).toEqual([
+      { name: "Mid", removed: ["Leaf2"], added: [] },
+    ]);
   });
 });
 

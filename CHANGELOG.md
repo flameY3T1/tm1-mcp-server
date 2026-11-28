@@ -80,6 +80,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `VALIDATION_ERROR` and every problem named, before an element is created or changed. Only a child
   outside the list costs a read of the hierarchy. A cycle through existing edges that the call does
   not replace is still left to TM1.
+- **`tm1_bulk_upsert_elements` checks type changes before it writes anything, and offers a dry
+  run.** Measured on 11.8 and 12.5: an element under a consolidation turning String is refused by
+  v12 only after the new elements of the same call were created, and accepted by v11 into a String
+  child that TM1 refuses to build any other way; a consolidation with children turning Numeric or
+  String loses its children silently on both. Both are now refused up front, the second unless
+  `allowStructureLoss: true`. `dryRun: true` runs every check and returns the plan without
+  writing: elements to create and update, type changes, and which children each existing
+  consolidation would gain or lose. Every type change discards the element's cell values, also from
+  String; the warning now says so.
 - **`tm1_resolve_default_members` no longer calls every default member `defined`, and reports its
   real level.** The tool expected `DefaultMember` to answer 404 when none is maintained. TM1 answers
   with its own pick instead (measured on 11.8 and 12.5), so the tool labelled each hierarchy

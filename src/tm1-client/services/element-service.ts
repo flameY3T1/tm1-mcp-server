@@ -92,6 +92,22 @@ export type ElementSearchHit = {
   matchedValue: string;
 };
 
+export interface BulkUpsertOptions {
+  /** Let a consolidation with children turn Numeric or String; TM1 drops the children. */
+  allowStructureLoss?: boolean;
+  /** Run every check, return the plan, write nothing. */
+  dryRun?: boolean;
+}
+
+/** What a bulk upsert would do; returned by a dry run. */
+export interface BulkUpsertPlan {
+  create: string[];
+  update: string[];
+  typeChanges: Array<{ name: string; from: string; to: string }>;
+  /** Existing consolidations whose children the call would change. */
+  childrenReplaced: Array<{ name: string; removed: string[]; added: string[] }>;
+}
+
 export class ElementService {
   constructor(
     private readonly http: TM1HttpClient,
@@ -486,21 +502,130 @@ export class ElementService {
   }
 
   /**
-   * Pass 1: create every element not yet in the hierarchy, in list order, and
-   * return the prior type of each that already existed, by list index (a
-   * repeated name in the list counts as existing, with the type its first
-   * occurrence gets). A POST of an Elements array keeps its order and is
-   * atomic: one bad or existing entry rejects it whole and creates nothing
-   * (measured on 11.8 and 12.5). $batch is no substitute: v12 runs it in any
-   * order. So the whole list goes first, the common case for new elements; on
-   * "already exists" names and types are read once (100,000 elements: 8 MB,
-   * 0.1-0.4 s) and only the missing ones are posted.
+   * Pass 1b: refuse, before anything is written, a type change that TM1
+   * refuses or that silently drops structure (measured on 11.8 and 12.5):
+   * an element under a consolidation turning String (v12 answers 400; v11
+   * accepts it into a String child no Components write allows), and a
+   * consolidation with children turning Numeric or String (TM1 drops the
+   * children), unless `allowStructureLoss`. Reads parents and children of
+   * those elements only.
    */
-  private async createMissing(
+  private async checkTypeChanges(
+    baseUrl: string,
+    changes: Array<{ name: string; from: string; to: string }>,
+    allowStructureLoss: boolean,
+  ): Promise<void> {
+    const risky = changes.filter(
+      (c) => c.to === "String" || c.from === "Consolidated",
+    );
+    if (risky.length === 0) return;
+    const shapes = await this.batch.execute(
+      risky.map((c, i): BatchRequest => ({
+        id: `t${i}`,
+        method: "GET",
+        path: `${baseUrl}('${odataKey(c.name)}')?$select=Name&$expand=Parents($select=Name),Components($select=Name)`,
+      })),
+    );
+    const problems: string[] = [];
+    for (const r of shapes) {
+      if (!r.ok) {
+        rethrowIfSystemic(r.error);
+        continue;
+      }
+      const c = risky[Number(r.id.slice(1))]!;
+      const body = r.body as {
+        Parents?: Array<{ Name: string }>;
+        Components?: Array<{ Name: string }>;
+      };
+      const parents = (body.Parents ?? []).map((p) => p.Name);
+      const kids = (body.Components ?? []).map((k) => k.Name);
+      if (c.to === "String" && parents.length > 0)
+        problems.push(
+          `'${c.name}' cannot become String while under ${parents.map((p) => `'${p}'`).join(", ")}: remove it from there first`,
+        );
+      if (
+        c.from === "Consolidated" &&
+        c.to !== "Consolidated" &&
+        kids.length > 0 &&
+        !allowStructureLoss
+      )
+        problems.push(
+          `'${c.name}' would become ${c.to} and lose its ${kids.length} children (${kids.slice(0, 5).join(", ")}${kids.length > 5 ? ", …" : ""}); pass allowStructureLoss to accept that`,
+        );
+    }
+    if (problems.length > 0) {
+      throw new TM1Error({
+        code: TM1ErrorCode.VALIDATION_ERROR,
+        message: `Nothing written: ${problems.length} type change problem(s): ${problems.slice(0, 20).join("; ")}${problems.length > 20 ? "; …" : ""}`,
+      });
+    }
+  }
+
+  /** A dry run's account of the children each listed consolidation would get. */
+  private async childrenReplaced(
     baseUrl: string,
     elements: ElementCreate[],
-    known?: Map<string, string>,
-  ): Promise<Map<number, string>> {
+    present: Map<string, string>,
+  ): Promise<BulkUpsertPlan["childrenReplaced"]> {
+    const targets = elements.filter(
+      (el) =>
+        el.type === "Consolidated" &&
+        el.components?.length &&
+        present.get(tm1NameKey(el.name)) === "Consolidated",
+    );
+    if (targets.length === 0) return [];
+    const now = await this.batch.execute(
+      targets.map((el, i): BatchRequest => ({
+        id: `k${i}`,
+        method: "GET",
+        path: `${baseUrl}('${odataKey(el.name)}')/Components?$select=Name`,
+      })),
+    );
+    const out: BulkUpsertPlan["childrenReplaced"] = [];
+    for (const r of now) {
+      if (!r.ok) {
+        rethrowIfSystemic(r.error);
+        continue;
+      }
+      const el = targets[Number(r.id.slice(1))]!;
+      const old = (
+        (r.body as { value?: Array<{ Name: string }> }).value ?? []
+      ).map((k) => k.Name);
+      const next = el.components!.map((k) => k.name);
+      const has = (list: string[], n: string) =>
+        list.some((x) => tm1NameEquals(x, n));
+      const removed = old.filter((n) => !has(next, n));
+      const added = next.filter((n) => !has(old, n));
+      if (removed.length || added.length)
+        out.push({ name: el.name, removed, added });
+    }
+    return out;
+  }
+
+  /**
+   * Bulk upsert elements into a hierarchy: refuse what TM1 would refuse
+   * mid-way (components, risky type changes), create the missing elements
+   * in list order, then patch the types that differ, the consolidation
+   * Components and the weights. Creating is one atomic Elements POST (it
+   * keeps the order; $batch does not on v12); the later passes go through
+   * `$batch`, chunked inside BatchService by request count AND serialized
+   * size. Throws on the first failure in element order. `dryRun` runs every
+   * check and returns the plan without writing.
+   */
+  async bulkUpsert(
+    dimensionName: string,
+    hierarchyName: string,
+    elements: ElementCreate[],
+    opts: BulkUpsertOptions = {},
+  ): Promise<{
+    typeChanges: Array<{ name: string; from: string; to: string }>;
+    plan?: BulkUpsertPlan;
+  }> {
+    const baseUrl = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
+    // Correlate by element INDEX, not name: names are caller-supplied and could
+    // repeat, which would collapse two sub-responses onto one id.
+    const idOf = (i: number): string => `e${i}`;
+    const indexOf = (id: string): number => Number(id.slice(1));
     const keys = elements.map((el) => tm1NameKey(el.name));
     const firstOf = new Map<string, number>();
     keys.forEach((k, i) => {
@@ -514,80 +639,88 @@ export class ElementService {
         idx.map((i) => ({ Name: elements[i]!.name, Type: elements[i]!.type })),
       );
 
-    let prior = known;
-    if (!prior) {
-      try {
-        if (firsts.length > 0) await post(firsts);
-      } catch (err) {
-        rethrowIfSystemic(err);
-        if (!isAlreadyExists(err as TM1Error)) throw err;
-        prior = await this.readTypes(baseUrl);
+    // Pass 0 — refuse what TM1 would refuse in the Components pass.
+    let present = await this.checkComponents(baseUrl, elements);
+
+    // Pass 1a — learn what exists. An Elements-array POST keeps its order and
+    // is atomic: one existing (or bad) entry rejects it whole, creating
+    // nothing (measured on 11.8 and 12.5). So the whole list goes first, the
+    // common case for new elements; on "already exists" names and types are
+    // read once (100,000 elements: 8 MB, 0.1-0.4 s). A dry run reads.
+    let createdAll = false;
+    if (!present) {
+      if (opts.dryRun) present = await this.readTypes(baseUrl);
+      else {
+        try {
+          await post(firsts);
+          createdAll = true;
+        } catch (err) {
+          rethrowIfSystemic(err);
+          if (!isAlreadyExists(err as TM1Error)) throw err;
+          present = await this.readTypes(baseUrl);
+        }
       }
     }
-    if (prior) {
-      const missing = firsts.filter((i) => !prior.has(keys[i]!));
-      // Still "already exists" here means a clash the name list cannot show
-      // (an alias, say): a genuine error, thrown as is.
+
+    // Prior type per list index: a name on the server keeps its type, a
+    // repeat of a name this call creates takes its first occurrence's.
+    const changes: Array<{ i: number; from: string }> = [];
+    keys.forEach((k, i) => {
+      const from =
+        present?.get(k) ??
+        (firstOf.get(k) === i ? undefined : elements[firstOf.get(k)!]!.type);
+      if (from !== undefined && from !== elements[i]!.type)
+        changes.push({ i, from });
+    });
+    const typeChanges = changes.map(({ i, from }) => ({
+      name: elements[i]!.name,
+      from,
+      to: elements[i]!.type,
+    }));
+
+    // Pass 1b — what those changes cost, still before anything is written.
+    // Only names on the server have parents or children yet.
+    await this.checkTypeChanges(
+      baseUrl,
+      typeChanges.filter((_, n) => present?.has(keys[changes[n]!.i]!)),
+      opts.allowStructureLoss === true,
+    );
+
+    if (opts.dryRun) {
+      const onServer = (i: number) => present!.has(keys[i]!);
+      return {
+        typeChanges,
+        plan: {
+          create: firsts
+            .filter((i) => !onServer(i))
+            .map((i) => elements[i]!.name),
+          update: firsts.filter(onServer).map((i) => elements[i]!.name),
+          typeChanges,
+          childrenReplaced: await this.childrenReplaced(
+            baseUrl,
+            elements,
+            present!,
+          ),
+        },
+      };
+    }
+
+    // Pass 1c — create the missing ones, in list order. Still "already
+    // exists" here means a clash the name list cannot show (an alias, say):
+    // a genuine error, thrown as is.
+    if (!createdAll) {
+      const missing = firsts.filter((i) => !present!.has(keys[i]!));
       if (missing.length > 0) await post(missing);
     }
 
-    // List order: a first occurrence keeps its prior type, a repeat takes the
-    // prior one or, for a name this call created, its first occurrence's.
-    const existing = new Map<number, string>();
-    keys.forEach((k, i) => {
-      const from =
-        prior?.get(k) ??
-        (firstOf.get(k) === i ? undefined : elements[firstOf.get(k)!]!.type);
-      if (from !== undefined) existing.set(i, from);
-    });
-    return existing;
-  }
-
-  /**
-   * Bulk upsert elements into a hierarchy: create the missing ones with their
-   * prior types (one or two atomic POSTs and a read, see createMissing), then
-   * patch the types that differ, the consolidation Components and the
-   * weights. Those passes go through `$batch`, chunked inside BatchService by
-   * request count AND serialized size, so N elements cost roughly
-   * 3 * ceil(N/200) calls — more when the sub-requests hit the byte budget.
-   * Throws on the first failure in element order.
-   */
-  async bulkUpsert(
-    dimensionName: string,
-    hierarchyName: string,
-    elements: ElementCreate[],
-  ): Promise<{
-    typeChanges: Array<{ name: string; from: string; to: string }>;
-  }> {
-    const baseUrl = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
-    // Correlate by element INDEX, not name: names are caller-supplied and could
-    // repeat, which would collapse two sub-responses onto one id.
-    const idOf = (i: number): string => `e${i}`;
-    const indexOf = (id: string): number => Number(id.slice(1));
-
-    // Pass 0 — refuse what TM1 would refuse mid-way (see checkComponents).
-    // Pass 1 — create the missing elements in list order and learn the prior
-    // type of the others (see createMissing).
-    const present = await this.checkComponents(baseUrl, elements);
-    const existing = await this.createMissing(baseUrl, elements, present);
-
-    // Pass 2 — patch the types that actually differ.
-    const typeChanges: Array<{ name: string; from: string; to: string }> = [];
-    const patches: BatchRequest[] = [];
-    for (const [i, from] of existing) {
-      const el = elements[i]!;
-      if (from === el.type) continue;
-      patches.push({
-        id: idOf(i),
-        method: "PATCH",
-        path: `${baseUrl}('${odataKey(el.name)}')`,
-        body: { Type: el.type },
-      });
-      // A Numeric->Consolidated / Numeric->String conversion discards the
-      // element's leaf cell values, so report it rather than let it happen
-      // silently.
-      typeChanges.push({ name: el.name, from, to: el.type });
-    }
+    // Pass 2 — patch the types that differ. Every type change discards the
+    // element's own cell values (measured), so the caller gets typeChanges.
+    const patches = changes.map(({ i }): BatchRequest => ({
+      id: idOf(i),
+      method: "PATCH",
+      path: `${baseUrl}('${odataKey(elements[i]!.name)}')`,
+      body: { Type: elements[i]!.type },
+    }));
     throwFirstFailure(await this.batch.execute(patches), indexOf);
 
     // Pass barrier: every leaf write above has settled before any consolidation

@@ -153,6 +153,16 @@
       "warning?": "string"
     },
     "elements.bulkUpsert": {
+      "plan?": {
+        "childrenReplaced[]": {
+          "added[]": "string",
+          "name": "string",
+          "removed[]": "string"
+        },
+        "create[]": "string",
+        "typeChanges[]": "unknown",
+        "update[]": "string"
+      },
       "typeChanges[]": {
         "from": "string",
         "name": "string",
