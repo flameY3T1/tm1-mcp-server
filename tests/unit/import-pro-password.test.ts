@@ -29,7 +29,7 @@ const ODBC_PRO = [
 function capture(): { cb: ToolCb; applied: DataSource[] } {
   const applied: DataSource[] = [];
   const processes = {
-    list: async () => [],
+    exists: async () => false,
     create: async () => undefined,
     updateCode: async () => undefined,
     updateParameters: async () => undefined,

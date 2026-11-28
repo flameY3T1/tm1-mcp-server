@@ -60,6 +60,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tm1_analyze_callgraph` counts every process.** The index listed only processes that declare
   parameters, so the global ranking reported `totalProcessesIndexed` 20 where the server has 107, and
   a call graph from a process without parameters and without calls answered "not found in index".
+- **`tm1_install_pro_bundle` deploys a file the way `tm1_import_pro_file` does.** It skipped empty
+  parameter and variable lists and a `None` source, so updating a process with a file that no longer
+  had them left the old ones on the server. It also never wrote the column layout
+  (`VariablesUIData`), the Architect action settings (`UIData`) or `HasSecurityAccess`. The three
+  file deploy tools now share one sequence. In the bundle, a name that differs only in case from the
+  installed process counts as the same process, as TM1 does, and a mode error keeps the process name
+  in its result. Checked live on 11.8 and 12.5: every process on both test servers and 90 Bedrock
+  files read back unchanged after create and update.
+- **Two variables on one position are rejected.** TM1 stores them without complaint and both then
+  read the same column, so the column meant for the second is lost silently (measured on 11.8 and
+  12.5). `tm1_upsert_process`, `tm1_check_process_code` and `tm1_import_process_from_git` now refuse
+  such a list and name the variable. Gaps stay valid: a column set to Ignore carries no variable.
+  The input schemas for parameters, variables and data sources are now derived from one definition;
+  `tm1_check_process_code` and the git import also refuse position 0, which TM1 answers with 400.
 
 ## [7.0.0] - 2026-11-18
 

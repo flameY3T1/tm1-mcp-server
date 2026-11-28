@@ -1,6 +1,6 @@
 {
   "recordedAgainst": ["11.8.02900.8"],
-  "recordedAt": "2026-11-18",
+  "recordedAt": "2026-11-28",
   "endpoints": {
     "DELETE /api/v1/Chores('*') !404": {
       "error": {
@@ -735,6 +735,7 @@
         "dataSourceNameForServer?": "string",
         "password?": "string",
         "query?": "string",
+        "subset?": "string",
         "Type": "string",
         "userName?": "string",
         "usesUnicode?": "boolean",
@@ -927,8 +928,11 @@
         "dataSourceNameForServer?": "string",
         "password?": "string",
         "query?": "string",
+        "subset?": "string",
         "Type": "string",
-        "userName?": "string"
+        "userName?": "string",
+        "usesUnicode?": "boolean",
+        "view?": "string"
       },
       "EpilogProcedure": "string",
       "HasSecurityAccess": "boolean",
@@ -938,7 +942,7 @@
         "Name": "string",
         "Prompt": "string",
         "Type": "string",
-        "Value": "number"
+        "Value": "number|string"
       },
       "PrologProcedure": "string",
       "Variables[]": {

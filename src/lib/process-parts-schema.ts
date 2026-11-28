@@ -1,49 +1,44 @@
 import { z } from "zod";
+import {
+  DataSourceSchema,
+  ProcessParameterSchema,
+  ProcessVariableSchema,
+} from "../schemas/processes.js";
 
-// Shared Zod schemas for the deployable parts of a TI process (parameters,
-// variables, datasource). Used to validate untrusted input at two boundaries:
-//   - tm1_check_process_code tool input (already Zod-validated by the SDK)
+// Input schemas for the deployable parts of a TI process (parameters,
+// variables, datasource), validated at every write boundary:
+//   - tm1_upsert_process and tm1_check_process_code tool input
 //   - parseProcessFromGit, which parses a user-authored {name}.json file
-// Keeping one definition prevents the git path from accepting shapes the tool
-// path would reject. Field names/shapes mirror ProcessParameter / ProcessVariable
-// / DataSource in ../types.ts — keep them in sync.
+// They are the canonical shapes in ../schemas/processes.ts, tightened where
+// TM1 rejects or silently mangles a value. The canonical shapes stay loose
+// because they also describe what the server hands back.
 
-export const parameterSchema = z.object({
-  name: z.string(),
-  type: z.enum(["String", "Numeric"]),
-  defaultValue: z.union([z.string(), z.number()]),
-  prompt: z.string().optional(),
+export const parameterSchema = ProcessParameterSchema;
+
+// TM1 refuses Position 0 with 400 ObjectPropertyValueInvalid (11.8, 12.5).
+// Gaps are valid: a column set to Ignore carries no variable.
+export const variableSchema = ProcessVariableSchema.extend({
+  position: z.number().int().positive(),
 });
 
-export const variableSchema = z.object({
-  name: z.string(),
-  type: z.enum(["String", "Numeric"]),
-  position: z.number(),
-  startByte: z.number().optional(),
-  endByte: z.number().optional(),
-});
+// Both versions store two variables on one position without complaint
+// (measured 2026-11-28 on 11.8 and 12.5), so the check has to happen here.
+export const variablesSchema = z
+  .array(variableSchema)
+  .superRefine((vars, ctx) => {
+    const seen = new Set<number>();
+    vars.forEach((v, i) => {
+      if (seen.has(v.position)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "position"],
+          message: `Variable '${v.name}' repeats position ${v.position}; every variable needs its own column`,
+        });
+      }
+      seen.add(v.position);
+    });
+  });
 
-export const dataSourceSchema = z.object({
-  type: z.enum([
-    "None",
-    "TM1CubeView",
-    "TM1DimensionSubset",
-    "ASCII",
-    "ODBC",
-    "TM1Process",
-  ]),
-  dataSourceNameForServer: z.string().optional(),
-  dataSourceNameForClient: z.string().optional(),
+export const dataSourceSchema = DataSourceSchema.extend({
   asciiDelimiterType: z.enum(["Character", "FixedWidth"]).optional(),
-  asciiDelimiterChar: z.string().optional(),
-  asciiQuoteCharacter: z.string().optional(),
-  asciiHeaderRecords: z.number().optional(),
-  asciiDecimalSeparator: z.string().optional(),
-  asciiThousandSeparator: z.string().optional(),
-  usesUnicode: z.boolean().optional(),
-  userName: z.string().optional(),
-  password: z.string().optional(),
-  query: z.string().optional(),
-  view: z.string().optional(),
-  subset: z.string().optional(),
 });

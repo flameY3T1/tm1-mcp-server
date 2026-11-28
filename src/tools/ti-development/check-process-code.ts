@@ -1,9 +1,9 @@
 import { z } from "zod";
-import type { ProcessParameter, ProcessVariable } from "../../types.js";
+import type { ProcessVariable } from "../../types.js";
 import { TM1ErrorCode } from "../../types.js";
 import {
   parameterSchema,
-  variableSchema,
+  variablesSchema,
   dataSourceSchema,
 } from "../../lib/process-parts-schema.js";
 import { CompileErrorSchema } from "../schemas/items.js";
@@ -42,8 +42,7 @@ export const registerCheckProcessCode = defineTool({
       .describe(
         "TI parameters (Name, Type, defaultValue, optional Prompt). When omitted and baseProcess is set, inherited from baseProcess.",
       ),
-    variables: z
-      .array(variableSchema)
+    variables: variablesSchema
       .optional()
       .describe(
         "TI variables (column mapping for ASCII/ODBC). When omitted and baseProcess is set, inherited from baseProcess.",
@@ -74,7 +73,7 @@ export const registerCheckProcessCode = defineTool({
     },
     tm1Client,
   ) => {
-    let resolvedParams = parameters as ProcessParameter[] | undefined;
+    let resolvedParams = parameters;
     let resolvedVars = variables as ProcessVariable[] | undefined;
     if (baseProcess) {
       if (!resolvedParams)

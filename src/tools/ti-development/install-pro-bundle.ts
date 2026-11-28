@@ -8,6 +8,7 @@ import { resolveLocalPath } from "../local-file.js";
 import { IDEMPOTENT_WRITE } from "../annotations.js";
 import { InstallProBundleResultSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
+import { checkDeployMode, deployProcessFile } from "./deploy-process.js";
 
 interface FileResult {
   file: string;
@@ -125,11 +126,6 @@ export const registerInstallProBundle = defineTool({
       };
     }
 
-    const installed = await tm1Client.processes.list();
-    const installedNames = new Set(
-      installed.map((p: { name: string }) => p.name),
-    );
-
     const results: FileResult[] = [];
     let stopped = false;
     sendProgress(0, files.length, `starting install of ${files.length} files`);
@@ -146,10 +142,11 @@ export const registerInstallProBundle = defineTool({
         });
         continue;
       }
+      let processName: string | null = null;
       try {
         const body = await fs.readFile(file, "utf8");
         const parsed = parseProFile(body);
-        const processName = parsed.name;
+        processName = parsed.name || null;
         if (!processName) {
           results.push({
             file,
@@ -184,27 +181,7 @@ export const registerInstallProBundle = defineTool({
           }
         }
 
-        const exists = installedNames.has(processName);
-        if (mode === "create" && exists) {
-          results.push({
-            file,
-            processName,
-            status: "error",
-            error: `Already exists; mode=create`,
-          });
-          if (!continueOnError) stopped = true;
-          continue;
-        }
-        if (mode === "update" && !exists) {
-          results.push({
-            file,
-            processName,
-            status: "error",
-            error: `Does not exist; mode=update`,
-          });
-          if (!continueOnError) stopped = true;
-          continue;
-        }
+        const exists = await checkDeployMode(tm1Client, processName, mode);
 
         if (dryRun) {
           results.push({
@@ -215,32 +192,22 @@ export const registerInstallProBundle = defineTool({
           continue;
         }
 
-        if (!exists) await tm1Client.processes.create(processName);
-        await tm1Client.processes.updateCode(processName, {
-          prolog: parsed.prolog,
-          metadata: parsed.metadata,
-          data: parsed.data,
-          epilog: parsed.epilog,
+        // Same as tm1_import_pro_file: the file is the whole truth, so an
+        // update also clears parameters, variables and source it no longer has.
+        await deployProcessFile(tm1Client, processName, exists, {
+          code: {
+            prolog: parsed.prolog,
+            metadata: parsed.metadata,
+            data: parsed.data,
+            epilog: parsed.epilog,
+          },
+          parameters: parsed.parameters,
+          variables: parsed.variables,
+          variablesUIData: parsed.variablesUIData,
+          dataSource: parsed.dataSource,
+          uiData: parsed.uiData,
+          hasSecurityAccess: parsed.hasSecurityAccess,
         });
-        if (parsed.parameters.length > 0) {
-          await tm1Client.processes.updateParameters(
-            processName,
-            parsed.parameters,
-          );
-        }
-        if (parsed.variables.length > 0) {
-          await tm1Client.processes.updateVariables(
-            processName,
-            parsed.variables,
-          );
-        }
-        if (parsed.dataSource.type !== "None") {
-          await tm1Client.processes.updateDataSource(
-            processName,
-            parsed.dataSource,
-          );
-        }
-        installedNames.add(processName);
         results.push({
           file,
           processName,
@@ -251,12 +218,7 @@ export const registerInstallProBundle = defineTool({
           err instanceof TM1Error
             ? `${err.code}: ${err.message}`
             : ((err as Error).message ?? String(err));
-        results.push({
-          file,
-          processName: null,
-          status: "error",
-          error: msg,
-        });
+        results.push({ file, processName, status: "error", error: msg });
         if (!continueOnError) stopped = true;
       }
     }

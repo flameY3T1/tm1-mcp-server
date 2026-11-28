@@ -3,7 +3,7 @@ import { z } from "zod";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
 import { resolveLocalPath } from "../local-file.js";
 import { parseProcessFromGit, toCodeBlob } from "../../lib/git-process.js";
-import { withToolHint } from "../error-format.js";
+import { checkDeployMode, deployProcessFile } from "./deploy-process.js";
 import { IDEMPOTENT_WRITE } from "../annotations.js";
 import { ImportProcessFromGitResultSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
@@ -141,74 +141,25 @@ export const registerImportProcessFromGit = defineTool({
       }
     }
 
-    const exists = await tm1Client.processes.exists(processName);
-
-    if (mode === "create" && exists) {
-      throw new TM1Error({
-        code: TM1ErrorCode.CONFLICT,
-        message: `Process '${processName}' already exists; mode=create`,
-      });
-    }
-    if (mode === "update" && !exists) {
-      throw new TM1Error({
-        code: TM1ErrorCode.NOT_FOUND,
-        message: `Process '${processName}' does not exist; mode=update`,
-      });
-    }
-
+    const exists = await checkDeployMode(tm1Client, processName, mode);
     const action = exists ? "updated" : "created";
-    if (!exists) {
-      await withToolHint(
-        tm1Client.processes.create(processName),
-        `Process create failed mid-import. Name '${processName}' may already exist (race) or contain invalid characters. tm1_list_processes to verify state before retry.`,
-      );
-    }
 
-    // Write code via TM1's native Code property: send the raw #region blob
-    // (normalized to CRLF, as TM1 emits/expects) and let the server split it
-    // into the four tabs. This is a full replace — tabs whose region is
-    // absent are cleared, matching the exported .ti exactly.
-    // Note: parsed tabs were used only for preflight validation above; this raw blob deploys, and TM1 owns the authoritative region split.
-    // Only a file in the extension's former layout is rebuilt (toCodeBlob).
-    await withToolHint(
-      tm1Client.processes.updateCodeBlob(processName, toCodeBlob(ti, parsed)),
-      `Code update failed after process '${processName}' was ${exists ? "located" : "created"}. PARTIAL APPLY: shell exists but tabs are stale/empty. Re-run with mode=update once root cause fixed, or tm1_delete_process to roll back.`,
-    );
-
-    // The file is the whole truth: an empty list or a None source is sent as
-    // well, because TM1 applies both (measured on 11.8 and 12.5) and skipping
-    // them left the removed parameters, variables and source on the server.
-    await withToolHint(
-      tm1Client.processes.updateParameters(processName, parsed.parameters),
-      `Parameter update failed for '${processName}'. Code applied but parameters missing. tm1_upsert_process with mode=update + parameters=[...] to recover.`,
-    );
-    // An export without variablesUIData (older format) leaves the server's
-    // column layout as it is; one that carries it replaces it.
-    await withToolHint(
-      tm1Client.processes.updateVariables(
-        processName,
-        parsed.variables,
-        parsed.variablesUIData,
-      ),
-      `Variable update failed for '${processName}'. Code+parameters applied but variables missing. tm1_upsert_process with mode=update + variables=[...] to recover.`,
-    );
-    await withToolHint(
-      tm1Client.processes.updateDataSource(processName, dataSource),
-      `Datasource update failed for '${processName}' (type=${dataSource.type}). Code+params+vars applied. For ODBC verify dataSourcePassword/DSN and re-run with mode=update.`,
-    );
-
-    // One PATCH for both. A POST does not create UIData and a PATCH without it
-    // leaves it alone, so a new process would lose the Architect action
-    // settings without it.
-    if (parsed.hasSecurityAccess !== undefined || parsed.uiData !== undefined) {
-      await withToolHint(
-        tm1Client.processes.updateDeployMeta(processName, {
-          hasSecurityAccess: parsed.hasSecurityAccess,
-          uiData: parsed.uiData,
-        }),
-        `HasSecurityAccess/UIData update failed for '${processName}'. Code+params+vars+datasource applied. Re-run with mode=update once root cause fixed.`,
-      );
-    }
+    // Code goes in as TM1's native Code property: the raw #region blob
+    // (normalized to CRLF, as TM1 emits/expects), split into the four tabs by
+    // the server. This is a full replace — tabs whose region is absent are
+    // cleared, matching the exported .ti exactly. The parsed tabs only fed the
+    // preflight above. Only a file in the extension's former layout is
+    // rebuilt (toCodeBlob). An export without variablesUIData (older format)
+    // leaves the server's column layout as it is.
+    await deployProcessFile(tm1Client, processName, exists, {
+      code: toCodeBlob(ti, parsed),
+      parameters: parsed.parameters,
+      variables: parsed.variables,
+      variablesUIData: parsed.variablesUIData,
+      dataSource,
+      uiData: parsed.uiData,
+      hasSecurityAccess: parsed.hasSecurityAccess,
+    });
 
     return {
       content: [

@@ -1,7 +1,11 @@
 import { z } from "zod";
-import { TM1Error, TM1ErrorCode } from "../../types.js";
+import { checkDeployMode } from "./deploy-process.js";
 import { invalidateCallgraphCache } from "../../lib/callgraph/tm1-adapter.js";
-import { dataSourceSchema as sharedDataSourceSchema } from "../../lib/process-parts-schema.js";
+import {
+  dataSourceSchema as sharedDataSourceSchema,
+  parameterSchema,
+  variablesSchema,
+} from "../../lib/process-parts-schema.js";
 import { IDEMPOTENT_WRITE } from "../annotations.js";
 import { UpsertProcessResultSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
@@ -12,21 +16,6 @@ import { defineTool } from "../define-tool.js";
 // while tm1_get_process_datasource reads it back.
 // Strict, so a misspelled field is rejected instead of silently dropped.
 const dataSourceSchema = sharedDataSourceSchema.strict();
-
-const parameterSchema = z.object({
-  name: z.string(),
-  type: z.enum(["String", "Numeric"]),
-  defaultValue: z.union([z.string(), z.number()]),
-  prompt: z.string().optional(),
-});
-
-const variableSchema = z.object({
-  name: z.string(),
-  type: z.enum(["String", "Numeric"]),
-  position: z.number().int().positive(),
-  startByte: z.number().int().optional(),
-  endByte: z.number().int().optional(),
-});
 
 export const registerUpsertProcess = defineTool({
   name: "tm1_upsert_process",
@@ -41,8 +30,7 @@ export const registerUpsertProcess = defineTool({
     data: z.string().optional(),
     epilog: z.string().optional(),
     parameters: z.array(parameterSchema).optional(),
-    variables: z
-      .array(variableSchema)
+    variables: variablesSchema
       .optional()
       .describe(
         "Replaces the complete variable list; [] removes every variable.",
@@ -87,19 +75,7 @@ export const registerUpsertProcess = defineTool({
     tm1Client,
   ) => {
     const trail: string[] = [];
-    const exists = await tm1Client.processes.exists(processName);
-    if (mode === "create" && exists) {
-      throw new TM1Error({
-        code: TM1ErrorCode.CONFLICT,
-        message: `Process '${processName}' already exists; mode=create`,
-      });
-    }
-    if (mode === "update" && !exists) {
-      throw new TM1Error({
-        code: TM1ErrorCode.NOT_FOUND,
-        message: `Process '${processName}' does not exist; mode=update`,
-      });
-    }
+    const exists = await checkDeployMode(tm1Client, processName, mode);
 
     if (!exists) {
       await tm1Client.processes.create(processName);

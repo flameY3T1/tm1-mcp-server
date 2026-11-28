@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { dataSourceSchema } from "../../src/lib/process-parts-schema.js";
+import {
+  dataSourceSchema,
+  variablesSchema,
+} from "../../src/lib/process-parts-schema.js";
 
 // The exact field set a real ODBC source carries on the wire. Measured
 // 2026-08-18 against two TM1 11.8.02900.8 instances: 29 ODBC processes, every
@@ -52,5 +55,35 @@ describe("dataSourceSchema", () => {
       someFutureField: "x",
     });
     expect(parsed).not.toHaveProperty("someFutureField");
+  });
+});
+
+describe("variablesSchema", () => {
+  const v = (name: string, position: number) => ({
+    name,
+    type: "String" as const,
+    position,
+  });
+
+  // A column set to Ignore carries no variable, so positions 2 and 4 with
+  // columns 1 and 3 ignored is a valid process (written and run on 11.8 and
+  // 12.5, 2026-11-28).
+  it("accepts gaps left by ignored columns", () => {
+    expect(variablesSchema.safeParse([v("vB", 2), v("vD", 4)]).success).toBe(
+      true,
+    );
+  });
+
+  it("rejects position 0, which TM1 answers with 400", () => {
+    expect(variablesSchema.safeParse([v("vA", 0)]).success).toBe(false);
+  });
+
+  // TM1 stores two variables on one position and both then read the same
+  // column: the column meant for the second is lost without an error.
+  it("rejects a repeated position and names the variable", () => {
+    const result = variablesSchema.safeParse([v("vB", 2), v("vD", 2)]);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toContain("'vD'");
+    expect(result.error?.issues[0]?.path).toEqual([1, "position"]);
   });
 });

@@ -6,7 +6,7 @@ import type {
 } from "../types.js";
 import {
   parameterSchema,
-  variableSchema,
+  variablesSchema,
   dataSourceSchema,
 } from "./process-parts-schema.js";
 
@@ -455,7 +455,7 @@ export function parseProcessFromGit(
   }
   const parameters: ProcessParameter[] = paramsResult.data;
 
-  const varsResult = z.array(variableSchema).safeParse(meta.variables ?? []);
+  const varsResult = variablesSchema.safeParse(meta.variables ?? []);
   if (!varsResult.success) {
     throw new Error(
       `Process JSON has invalid 'variables': ${varsResult.error.issues[0]?.message ?? "shape mismatch"}`,

@@ -3,7 +3,7 @@ import { resolveLocalPath } from "../local-file.js";
 import { z } from "zod";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
 import { parseProFile } from "../../lib/pro-parser.js";
-import { withToolHint } from "../error-format.js";
+import { checkDeployMode, deployProcessFile } from "./deploy-process.js";
 import { IDEMPOTENT_WRITE } from "../annotations.js";
 import { ImportProFileResultSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
@@ -113,75 +113,25 @@ export const registerImportProFile = defineTool({
       }
     }
 
-    const allProcs = await tm1Client.processes.list();
-    const exists = allProcs.some(
-      (p: { name: string }) => p.name === processName,
-    );
-
-    if (mode === "create" && exists) {
-      throw new TM1Error({
-        code: TM1ErrorCode.CONFLICT,
-        message: `Process '${processName}' already exists; mode=create`,
-      });
-    }
-    if (mode === "update" && !exists) {
-      throw new TM1Error({
-        code: TM1ErrorCode.NOT_FOUND,
-        message: `Process '${processName}' does not exist; mode=update`,
-      });
-    }
-
+    const exists = await checkDeployMode(tm1Client, processName, mode);
     const action = exists ? "updated" : "created";
-    if (!exists) {
-      await withToolHint(
-        tm1Client.processes.create(processName),
-        `Process create failed mid-import. Name '${processName}' may already exist (mode=create would have caught — likely race) or contain invalid characters. tm1_list_processes to verify state before retry.`,
-      );
-    }
-
-    await withToolHint(
-      tm1Client.processes.updateCode(processName, {
+    // A file without a column-layout block leaves the server's layout as it
+    // is; one that carries it replaces it. UIData is line 576, the security
+    // access flag line 1217.
+    await deployProcessFile(tm1Client, processName, exists, {
+      code: {
         prolog: parsed.prolog,
         metadata: parsed.metadata,
         data: parsed.data,
         epilog: parsed.epilog,
-      }),
-      `Code update failed after process '${processName}' was ${exists ? "located" : "created"}. PARTIAL APPLY: the process shell exists but tabs are stale/empty. Re-run tm1_import_pro_file with mode=update once root cause fixed, or tm1_delete_process to roll back.`,
-    );
-
-    // The file is the whole truth: an empty list or a None source is sent as
-    // well, because TM1 applies both (measured on 11.8 and 12.5) and skipping
-    // them left the removed parameters, variables and source on the server.
-    await withToolHint(
-      tm1Client.processes.updateParameters(processName, parsed.parameters),
-      `Parameter update failed for '${processName}'. Code applied but parameters missing. Inspect parsed parameters and re-run tm1_upsert_process with mode=update + parameters=[...] to recover.`,
-    );
-    // A file without a column-layout block leaves the server's layout as it
-    // is; one that carries it replaces it.
-    await withToolHint(
-      tm1Client.processes.updateVariables(
-        processName,
-        parsed.variables,
-        parsed.variablesUIData,
-      ),
-      `Variable update failed for '${processName}'. Code+parameters applied but variables missing. tm1_upsert_process with mode=update + variables=[...] to recover.`,
-    );
-    await withToolHint(
-      tm1Client.processes.updateDataSource(processName, parsed.dataSource),
-      `Datasource update failed for '${processName}' (type=${parsed.dataSource.type}). Code+params+vars applied. Verify datasource credentials/path (ASCII file existence, ODBC DSN, view name) and re-run tm1_upsert_process with mode=update + dataSource={...} to recover.`,
-    );
-    // A POST does not create UIData and a PATCH without it leaves it alone,
-    // so a new process would lose the Architect action settings (line 576)
-    // and the security access flag (line 1217).
-    if (parsed.uiData !== undefined || parsed.hasSecurityAccess !== undefined) {
-      await withToolHint(
-        tm1Client.processes.updateDeployMeta(processName, {
-          uiData: parsed.uiData,
-          hasSecurityAccess: parsed.hasSecurityAccess,
-        }),
-        `HasSecurityAccess/UIData update failed for '${processName}'. Code+params+vars+datasource applied. Re-run with mode=update once root cause fixed.`,
-      );
-    }
+      },
+      parameters: parsed.parameters,
+      variables: parsed.variables,
+      variablesUIData: parsed.variablesUIData,
+      dataSource: parsed.dataSource,
+      uiData: parsed.uiData,
+      hasSecurityAccess: parsed.hasSecurityAccess,
+    });
 
     return {
       content: [

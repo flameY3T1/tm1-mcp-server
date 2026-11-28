@@ -1,6 +1,6 @@
 {
   "recordedAgainst": ["11.8.02900.8"],
-  "recordedAt": "2026-11-18",
+  "recordedAt": "2026-11-28",
   "methods": {
     "batch.execute": {
       "[]": {
@@ -222,6 +222,9 @@
         "[]": "string"
       }
     },
+    "hierarchies.getConsolidatedNames": {
+      "[]": "string"
+    },
     "hierarchies.getDescendants": {
       "descendants[]": {
         "depth": "number",
@@ -336,6 +339,7 @@
       "dataSourceNameForServer?": "string",
       "password?": "string",
       "query?": "string",
+      "subset?": "string",
       "type": "string",
       "userName?": "string",
       "usesUnicode?": "boolean",
@@ -373,7 +377,7 @@
       "[]": {
         "defaultValue": "number|string",
         "name": "string",
-        "prompt": "string",
+        "prompt?": "string",
         "type": "string"
       }
     },
