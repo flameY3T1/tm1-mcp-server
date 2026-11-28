@@ -102,6 +102,53 @@ describe("datasource set in the Prolog", () => {
     ).toBeUndefined();
   });
 
+  it("a scope keeps open datasources that cannot concern the trace out", () => {
+    const prologs: Record<string, string> = {
+      openCube: "DataSourceType = 'VIEW';\nDatasourceNameForServer = pCube;",
+      otherCube:
+        "DataSourceType = 'VIEW';\nDatasourceNameForServer = 'Other';\nDatasourceCubeview = sView;",
+      thisCube:
+        "DataSourceType = 'VIEW';\nDatasourceNameForServer = 'sales';\nDatasourceCubeview = sView;",
+      openSubset:
+        "DataSourceType = 'SUBSET';\nDatasourceNameForServer = pDim | ':' | pHier;",
+      otherSubset:
+        "DataSourceType = 'SUBSET';\nDatasourceNameForServer = 'Region:Alt';\nDatasourceDimensionSubset = pSub;",
+      file: "DataSourceType = 'POSITIONDELIMITED';\nDatasourceNameForServer = pFile;",
+    };
+    const byProcess = new Map(
+      Object.entries(prologs).map(([n, code]) => [
+        n.toLowerCase(),
+        extractCodeDatasource(code, [
+          "pCube",
+          "pDim",
+          "pHier",
+          "pSub",
+          "pFile",
+        ])!,
+      ]),
+    );
+    const stored = Object.keys(prologs).map(NONE);
+    const listed = (scope: { cube: string; dimension?: string }) => [
+      ...new Set(
+        applyCodeDatasources(stored, byProcess, scope).unresolved.map(
+          (u) => u.process,
+        ),
+      ),
+    ];
+    expect(listed({ cube: "Sales" })).toEqual(["openCube", "thisCube"]);
+    expect(listed({ cube: "Sales", dimension: "region" })).toEqual([
+      "openCube",
+      "thisCube",
+      "openSubset",
+      "otherSubset",
+    ]);
+    expect(listed({ cube: "Sales", dimension: "Product" })).toEqual([
+      "openCube",
+      "thisCube",
+      "openSubset",
+    ]);
+  });
+
   it("a view the Prolog sets shows up as a datasource read in the flow", async () => {
     const index = await buildReferenceIndex({
       fetchProcesses: async () => [

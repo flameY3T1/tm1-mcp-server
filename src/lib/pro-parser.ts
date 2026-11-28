@@ -253,21 +253,26 @@ function parseVariables(blocks: Map<string, string[]>): ProcessVariable[] {
   });
 }
 
+/**
+ * TI's datasource type names (.pro slot 562, the DataSourceType variable)
+ * onto the REST ones.
+ */
+export const TI_DATASOURCE_TYPES: Record<string, DataSource["type"]> = {
+  NULL: "None",
+  VIEW: "TM1CubeView",
+  SUBSET: "TM1DimensionSubset",
+  CHARACTERDELIMITED: "ASCII",
+  // A fixed-width ASCII source carries its own type name.
+  POSITIONDELIMITED: "ASCII",
+  ODBC: "ODBC",
+};
+
 function parseDataSource(fields: HeaderFields): DataSource {
   const { scalars, rawScalars, blocks } = fields;
   const get = (code: string): string => scalars.get(code) ?? "";
 
   const proType = (get("562") || "NULL").toUpperCase();
-  const TYPE_MAP: Record<string, DataSource["type"]> = {
-    NULL: "None",
-    VIEW: "TM1CubeView",
-    SUBSET: "TM1DimensionSubset",
-    CHARACTERDELIMITED: "ASCII",
-    // A fixed-width ASCII source carries its own type name.
-    POSITIONDELIMITED: "ASCII",
-    ODBC: "ODBC",
-  };
-  const restType = TYPE_MAP[proType] ?? "None";
+  const restType = TI_DATASOURCE_TYPES[proType] ?? "None";
 
   if (restType === "None") return { type: "None" };
 

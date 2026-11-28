@@ -4,10 +4,11 @@
 // tabs then read. On tm1-test 45 of 200 processes do it, most of Bedrock among
 // them. Pure: no I/O.
 
-import { TI_VAR } from "../ti-identifier.js";
+import { TI_DATASOURCE_TYPES } from "../pro-parser.js";
+import { tm1NameEquals } from "../tm1-name.js";
 import type { DataSourceEntry } from "./dataFlow.js";
 import { neutralizeLine } from "./tokens.js";
-import { buildProcessEnv } from "./variableEnv.js";
+import { ASSIGN_RE, buildProcessEnv } from "./variableEnv.js";
 
 export type CodeDatasourceField = "type" | "server" | "view" | "subset";
 
@@ -29,6 +30,13 @@ export interface UnresolvedDatasource {
   expr: string;
 }
 
+/** What a trace is about, to keep unrelated open datasources out of it. */
+export interface TraceScope {
+  cube: string;
+  /** Set for an element trace. */
+  dimension?: string;
+}
+
 const FIELD_OF: Record<string, CodeDatasourceField> = {
   datasourcetype: "type",
   datasourcenameforserver: "server",
@@ -36,31 +44,21 @@ const FIELD_OF: Record<string, CodeDatasourceField> = {
   datasourcedimensionsubset: "subset",
 };
 
-// DataSourceType values, as TI spells them, onto the REST type names.
-const TYPE_OF: Record<string, string> = {
-  view: "TM1CubeView",
-  subset: "TM1DimensionSubset",
-  characterdelimited: "ASCII",
-  odbc: "ODBC",
-  null: "None",
-};
-
-const ASSIGN_RE = new RegExp(
-  `^\\s*(${TI_VAR})\\s*=\\s*(.+?)\\s*;?\\s*(?:#.*)?$`,
-);
-
 /**
  * The datasource assignments of one Prolog, or undefined when it has none.
  * Values resolve as the callgraph resolves them (literals, constant `|`
  * concatenation); a parameter, a computed value or differing assignments
- * leave `value` unset. A parameter's default is not used: it says nothing
- * about what a caller passes.
+ * leave `value` unset, and `expr` names every variant assigned. A
+ * parameter's default is not used: it says nothing about what a caller
+ * passes.
  */
 export function extractCodeDatasource(
   prolog: string,
   paramNames: string[],
 ): CodeDatasource | undefined {
+  if (!/datasource/i.test(prolog)) return undefined;
   const env = buildProcessEnv(prolog, paramNames);
+  const exprs = new Map<CodeDatasourceField, string[]>();
   const out: CodeDatasource = {};
   for (const raw of prolog.split("\n")) {
     const line = raw.replace(/\r$/, "");
@@ -69,13 +67,13 @@ export function extractCodeDatasource(
     if (!m || m[2]!.startsWith("=")) continue;
     const field = FIELD_OF[m[1]!.toLowerCase()];
     if (!field) continue;
+    const seen = exprs.get(field) ?? [];
+    if (!seen.includes(m[2]!)) seen.push(m[2]!);
+    exprs.set(field, seen);
     const b = env.vars.get(m[1]!.toLowerCase());
-    // Differing assignments (IF branches) name every variant they offer.
-    const seen = out[field]?.expr.split(" / ") ?? [];
-    const expr = seen.includes(m[2]!) ? seen : [...seen, m[2]!];
     out[field] = {
       variable: m[1]!,
-      expr: expr.join(" / "),
+      expr: seen.join(" / "),
       ...(b?.kind === "literal" ? { value: b.value } : {}),
     };
   }
@@ -83,14 +81,35 @@ export function extractCodeDatasource(
 }
 
 /**
+ * Whether an open assignment of this datasource can concern the trace. A
+ * view (or an open type) reads a cube: it does when that cube is open or is
+ * the traced one. A subset reads a dimension: only for an element trace,
+ * when that dimension (`Dim` of `Dim:Hier`) is open or is the traced one. A
+ * file or ODBC source never does.
+ */
+function concernsTrace(ds: DataSourceEntry, scope: TraceScope): boolean {
+  const openOr = (name: string | undefined, want: string) =>
+    name === undefined || tm1NameEquals(name, want);
+  if (ds.type === "TM1CubeView" || ds.type === "Unknown")
+    return openOr(ds.sourceName, scope.cube);
+  if (ds.type === "TM1DimensionSubset")
+    return (
+      scope.dimension !== undefined &&
+      openOr(ds.sourceName?.split(":")[0], scope.dimension)
+    );
+  return false;
+}
+
+/**
  * Lay the Prolog's datasource over the stored one. Returns the datasource
  * each process really reads (marked `setInCode`), and every assignment whose
  * value only the run decides, for the fields that matter to the resulting
- * type.
+ * type — with a scope, only those that can concern that trace.
  */
 export function applyCodeDatasources(
   stored: DataSourceEntry[],
   byProcess: Map<string, CodeDatasource>,
+  scope?: TraceScope,
 ): { effective: DataSourceEntry[]; unresolved: UnresolvedDatasource[] } {
   const unresolved: UnresolvedDatasource[] = [];
   const effective = stored.map((ds): DataSourceEntry => {
@@ -101,14 +120,23 @@ export function applyCodeDatasources(
 
     let type = ds.type;
     if (cd.type)
-      type = TYPE_OF[(cd.type.value ?? "").toLowerCase()] ?? "Unknown";
+      type =
+        TI_DATASOURCE_TYPES[(cd.type.value ?? "").toUpperCase()] ?? "Unknown";
+    const next: DataSourceEntry = {
+      name: ds.name,
+      type,
+      sourceName: pick("server", ds.sourceName),
+      view: pick("view", ds.view),
+      subset: pick("subset", ds.subset),
+      setInCode: true,
+    };
+    if (scope && !concernsTrace(next, scope)) return next;
+
     const matters = new Set<CodeDatasourceField>(["type"]);
     if (type === "TM1CubeView" || type === "Unknown")
-      ["server", "view"].forEach((f) => matters.add(f as CodeDatasourceField));
+      matters.add("server").add("view");
     if (type === "TM1DimensionSubset" || type === "Unknown")
-      ["server", "subset"].forEach((f) =>
-        matters.add(f as CodeDatasourceField),
-      );
+      matters.add("server").add("subset");
     for (const f of matters) {
       const v = cd[f];
       if (v && v.value === undefined)
@@ -118,14 +146,7 @@ export function applyCodeDatasources(
           expr: v.expr,
         });
     }
-    return {
-      name: ds.name,
-      type,
-      sourceName: pick("server", ds.sourceName),
-      view: pick("view", ds.view),
-      subset: pick("subset", ds.subset),
-      setInCode: true,
-    };
+    return next;
   });
   return { effective, unresolved };
 }

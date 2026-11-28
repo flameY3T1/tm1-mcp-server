@@ -20,8 +20,9 @@
 // preserved rather than collapsed into one all-or-nothing result.
 //
 // Scope: exactly one consumer today — `ElementService.bulkUpsert`
-// (`element-service.ts`), which folds the per-element writes of
-// tm1_bulk_upsert_elements into one round-trip. It stays a service of its own
+// (`element-service.ts`), which folds the type, Components and weight writes
+// of tm1_bulk_upsert_elements into a few round-trips (it creates without a
+// batch: v12 runs one in any order). It stays a service of its own
 // because `$batch` is the one endpoint bound to no TM1 object type, so it
 // belongs to no other service by the rule in docs/ARCHITECTURE.md.
 //
@@ -86,11 +87,9 @@ interface RawSubResponse {
  * Pull TM1's human-readable error text out of a sub-response body.
  *
  * Mirrors `handleResponse`'s extraction in http.ts — INCLUDING its final
- * raw-body fallback. That fallback is load-bearing, not cosmetic: callers
- * classify by message text (e.g. `isAlreadyExists` substring-matches
- * "already exists"), so returning `undefined` for a body that does not nest
- * under `error.message` would downgrade a recognisable error into a generic
- * "TM1 API error (HTTP 400)" and break bulk upsert's idempotency.
+ * raw-body fallback, so a body that does not nest under `error.message` still
+ * reaches the caller as TM1's text instead of a generic "TM1 API error (HTTP
+ * 400)".
  */
 function extractErrorDetails(body: unknown): string | undefined {
   if (body === null || body === undefined) return undefined;

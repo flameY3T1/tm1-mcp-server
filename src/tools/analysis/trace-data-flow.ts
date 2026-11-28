@@ -124,27 +124,11 @@ export const registerTraceDataFlow = defineTool({
     ]);
     // What each process really reads: the stored datasource, overlaid with
     // the one its Prolog sets.
-    const { effective: dsList, unresolved: allUnresolved } =
-      applyCodeDatasources(storedDs, index.codeDatasourceByProcess);
-    // Only what can concern this trace. A view (or an open type) reads a
-    // cube: listed when that cube is open or is this one. A subset reads a
-    // dimension: listed only for an element trace, when that dimension is
-    // open or is the traced one. A file or ODBC source never.
-    const dsOf = new Map(dsList.map((ds) => [tm1NameKey(ds.name), ds]));
-    const openOrIs = (name: string | undefined, want: string) =>
-      name === undefined || tm1NameKey(name) === tm1NameKey(want);
-    const unresolvedDatasources = allUnresolved.filter((u) => {
-      const ds = dsOf.get(tm1NameKey(u.process));
-      if (!ds) return false;
-      if (ds.type === "TM1CubeView" || ds.type === "Unknown")
-        return openOrIs(ds.sourceName, cubeName);
-      if (ds.type === "TM1DimensionSubset")
-        return (
-          dimension !== undefined &&
-          openOrIs(ds.sourceName?.split(":")[0], dimension)
-        );
-      return false;
-    });
+    const { effective: dsList, unresolved: unresolvedDatasources } =
+      applyCodeDatasources(storedDs, index.codeDatasourceByProcess, {
+        cube: cubeName,
+        ...(element && dimension ? { dimension } : {}),
+      });
 
     let datasourceMembership: DatasourceMembership | undefined;
     if (element && dimension && resolveDatasourceMembership) {

@@ -4,6 +4,7 @@ import { extractDbCalls } from "./rulesLinter.js";
 import { extractBracketLists } from "../feeders/brackets.js";
 import { joinContinuationLines } from "./tiParser.js";
 import {
+  ASSIGN_RE,
   buildProcessEnv,
   resolveExpression,
   type ProcessEnv,
@@ -15,7 +16,6 @@ import {
   extractCodeDatasource,
   type CodeDatasource,
 } from "./codeDatasource.js";
-import { TI_VAR } from "../ti-identifier.js";
 
 // ─── Argument-Index Auto-Derivation ──────────────────────────────────────────
 
@@ -289,9 +289,7 @@ export function extractTiReferences(
     text.split("\n").map((l) => l.replace(/\r$/, "")),
   );
 
-  const assignRe = new RegExp(
-    `^\\s*(${TI_VAR})\\s*=\\s*(.+?)\\s*;?\\s*(?:#.*)?$`,
-  );
+  const assignRe = ASSIGN_RE;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx]!;

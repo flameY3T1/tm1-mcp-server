@@ -40,6 +40,11 @@ const STRING_LITERAL_RE = /^'((?:[^']|'')*)'$/;
 const NUMERIC_LITERAL_RE = /^-?\d+(?:\.\d+)?$/;
 const IDENTIFIER_RE = new RegExp(`^${TI_VAR}$`);
 
+/** One TI assignment line `var = expr;` (trailing comment allowed): [1] var, [2] expr. */
+export const ASSIGN_RE = new RegExp(
+  `^\\s*(${TI_VAR})\\s*=\\s*(.+?)\\s*;?\\s*(?:#.*)?$`,
+);
+
 /**
  * Split an expression on top-level '|' (TI string-concat), ignoring '|' inside
  * 'string literals' or (parens). A single-element result means no top-level '|'
@@ -193,9 +198,7 @@ export function buildProcessEnv(
   const assignedOnce = new Map<string, VarBinding>();
   const seen = new Set<string>();
 
-  const assignRe = new RegExp(
-    `^\\s*(${TI_VAR})\\s*=\\s*(.+?)\\s*;?\\s*(?:#.*)?$`,
-  );
+  const assignRe = ASSIGN_RE;
   const lines = text.split("\n");
   const limit =
     opts.stopAtLine !== undefined

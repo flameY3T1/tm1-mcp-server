@@ -62,11 +62,9 @@ function normalizeElementType(t: number | string): string {
 }
 
 /**
- * Reject with the first failure in ELEMENT order (not response order), so the
- * error a caller sees is the same one the per-request path would surface.
- * Successful sub-requests in the same batch stay committed — TM1's $batch is
- * non-atomic — exactly as the concurrent per-request path already leaves
- * earlier writes committed when a later one fails.
+ * Reject with the first failure in ELEMENT order (not response order).
+ * Successful sub-requests in the same batch stay committed: TM1's $batch is
+ * non-atomic.
  */
 function throwFirstFailure(
   results: BatchSubResult[],
@@ -430,7 +428,7 @@ export class ElementService {
     baseUrl: string,
     elements: ElementCreate[],
   ): Promise<Map<string, string> | undefined> {
-    // Later entries win, as pass 1c and pass 2 apply them in list order; an
+    // Later entries win, as passes 2 and 3 apply them in list order; an
     // entry without components leaves an earlier entry's components in place.
     const type = new Map<string, string>();
     const label = new Map<string, string>();
@@ -503,53 +501,46 @@ export class ElementService {
     elements: ElementCreate[],
     known?: Map<string, string>,
   ): Promise<Map<number, string>> {
+    const keys = elements.map((el) => tm1NameKey(el.name));
     const firstOf = new Map<string, number>();
-    const firsts: number[] = [];
-    const repeats: number[] = [];
-    for (const [i, el] of elements.entries()) {
-      const key = tm1NameKey(el.name);
-      if (firstOf.has(key)) repeats.push(i);
-      else {
-        firstOf.set(key, i);
-        firsts.push(i);
-      }
-    }
+    keys.forEach((k, i) => {
+      if (!firstOf.has(k)) firstOf.set(k, i);
+    });
+    const firsts = [...firstOf.values()];
     const post = (idx: number[]) =>
       this.http.request<unknown>(
         "POST",
         baseUrl,
         idx.map((i) => ({ Name: elements[i]!.name, Type: elements[i]!.type })),
       );
-    const postMissing = async (prior: Map<string, string>) => {
-      const missing = firsts.filter(
-        (i) => !prior.has(tm1NameKey(elements[i]!.name)),
-      );
-      // Still "already exists" here means a clash the name list cannot show
-      // (an alias, say): a genuine error, thrown as is.
-      if (missing.length > 0) await post(missing);
-    };
-    let prior = known ?? new Map<string, string>();
-    if (known) await postMissing(known);
-    else {
+
+    let prior = known;
+    if (!prior) {
       try {
         if (firsts.length > 0) await post(firsts);
       } catch (err) {
         rethrowIfSystemic(err);
         if (!isAlreadyExists(err as TM1Error)) throw err;
         prior = await this.readTypes(baseUrl);
-        await postMissing(prior);
       }
     }
+    if (prior) {
+      const missing = firsts.filter((i) => !prior.has(keys[i]!));
+      // Still "already exists" here means a clash the name list cannot show
+      // (an alias, say): a genuine error, thrown as is.
+      if (missing.length > 0) await post(missing);
+    }
+
+    // List order: a first occurrence keeps its prior type, a repeat takes the
+    // prior one or, for a name this call created, its first occurrence's.
     const existing = new Map<number, string>();
-    for (const i of firsts) {
-      const from = prior.get(tm1NameKey(elements[i]!.name));
+    keys.forEach((k, i) => {
+      const from =
+        prior?.get(k) ??
+        (firstOf.get(k) === i ? undefined : elements[firstOf.get(k)!]!.type);
       if (from !== undefined) existing.set(i, from);
-    }
-    for (const i of repeats) {
-      const key = tm1NameKey(elements[i]!.name);
-      existing.set(i, prior.get(key) ?? elements[firstOf.get(key)!]!.type);
-    }
-    return new Map([...existing].sort(([x], [y]) => x - y));
+    });
+    return existing;
   }
 
   /**
@@ -568,7 +559,6 @@ export class ElementService {
   ): Promise<{
     typeChanges: Array<{ name: string; from: string; to: string }>;
   }> {
-    const batch = this.batch;
     const baseUrl = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
     // Correlate by element INDEX, not name: names are caller-supplied and could
     // repeat, which would collapse two sub-responses onto one id.
@@ -581,7 +571,7 @@ export class ElementService {
     const present = await this.checkComponents(baseUrl, elements);
     const existing = await this.createMissing(baseUrl, elements, present);
 
-    // Pass 1c — patch the types that actually differ.
+    // Pass 2 — patch the types that actually differ.
     const typeChanges: Array<{ name: string; from: string; to: string }> = [];
     const patches: BatchRequest[] = [];
     for (const [i, from] of existing) {
@@ -598,12 +588,13 @@ export class ElementService {
       // silently.
       typeChanges.push({ name: el.name, from, to: el.type });
     }
-    throwFirstFailure(await batch.execute(patches), indexOf);
+    throwFirstFailure(await this.batch.execute(patches), indexOf);
 
     // Pass barrier: every leaf write above has settled before any consolidation
-    // references it via Components. Pass 1 already threw on any hard failure.
+    // references it via Components. Passes 1 and 2 already threw on any hard
+    // failure.
     //
-    // Pass 2 — PATCH {Components:[...]} is FULL-REPLACE, not append (verified
+    // Pass 3 — PATCH {Components:[...]} is FULL-REPLACE, not append (verified
     // live vs TM1 v11). Consolidations with no/empty components are skipped, so
     // an upsert that omits components leaves existing children intact.
     const components: BatchRequest[] = [];
@@ -626,12 +617,12 @@ export class ElementService {
         },
       });
     }
-    throwFirstFailure(await batch.execute(components), indexOf);
+    throwFirstFailure(await this.batch.execute(components), indexOf);
 
-    // Pass 3 — the weights. TM1 accepts `Weight` inside the Components link
+    // Pass 4 — the weights. TM1 accepts `Weight` inside the Components link
     // above and ignores it: every edge it creates has weight 1 (measured, see
     // applyEdgeWeights). The weight lives on the Edge entity and has to be
-    // PATCHed once the link exists, which is only true after pass 2. Only
+    // PATCHed once the link exists, which is only true after pass 3. Only
     // deviating weights cost a request.
     //
     // Own id space: one element can own several edges, and a repeated id makes
@@ -654,7 +645,7 @@ export class ElementService {
     }
     if (edges.length > 0) {
       throwFirstFailure(
-        await batch.execute(edges),
+        await this.batch.execute(edges),
         (id) => edgeOwner[Number(id.slice(1))] ?? Number.POSITIVE_INFINITY,
       );
     }

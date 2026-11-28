@@ -5,7 +5,7 @@ import { TM1Error, TM1ErrorCode } from "../../types.js";
 import type { Dimension } from "../../types.js";
 import type { TM1HttpClient } from "../http.js";
 import { escapeMdxName } from "../../lib/mdx.js";
-import { tm1NameKey } from "../../lib/tm1-name.js";
+import { tm1NameEquals } from "../../lib/tm1-name.js";
 import { freeCellset } from "./cellset-transform.js";
 import { rethrowIfSystemic } from "./fallback.js";
 import {
@@ -411,8 +411,8 @@ export class DimensionService {
     resolved: { name: string; level: number },
   ): Promise<DefaultMemberResolution> {
     const head = { dimension: dimensionName, hierarchy: hier, resolved };
-    const stored = await this.storedDefaultMember(dimensionName, hier);
-    if (stored && tm1NameKey(stored) === tm1NameKey(resolved.name)) {
+    const stored = await this.storedDefaultMember(dimensionName, hier, base);
+    if (stored && tm1NameEquals(stored, resolved.name)) {
       return { ...head, source: "defined", confidence: "high" };
     }
     const lead = stored
@@ -479,21 +479,18 @@ export class DimensionService {
   private async storedDefaultMember(
     dimensionName: string,
     hier: string,
+    base: string,
   ): Promise<string | null> {
     try {
       if (this.http.version === 12) {
         const h = await this.http.request<{
           DefaultMemberName?: string | null;
-        }>(
-          "GET",
-          `/api/v1/${hierarchyKey(dimensionName, hier)}?$select=DefaultMemberName`,
-        );
+        }>("GET", `${base}?$select=DefaultMemberName`);
         return h?.DefaultMemberName || null;
       }
-      const dimEl =
-        tm1NameKey(hier) === tm1NameKey(dimensionName)
-          ? dimensionName
-          : `${dimensionName}:${hier}`;
+      const dimEl = tm1NameEquals(hier, dimensionName)
+        ? dimensionName
+        : `${dimensionName}:${hier}`;
       const res = await this.http.request<{
         ID: string;
         Cells: Array<{ Value: string | number | null }>;
