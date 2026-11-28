@@ -8,13 +8,13 @@ import { TM1Error, TM1ErrorCode } from "../../types.js";
 import type { Subset, SubsetCreate } from "../../types.js";
 import type { TM1HttpClient } from "../http.js";
 import { rethrowIfSystemic } from "./fallback.js";
-import { odataKey } from "./odata-page.js";
+import { hierarchyKey, odataKey } from "./odata-page.js";
 
 export class SubsetService {
   constructor(private readonly http: TM1HttpClient) {}
 
   private base(dimensionName: string, hierarchyName: string): string {
-    return `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')`;
+    return `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}`;
   }
 
   private bind(
@@ -24,7 +24,7 @@ export class SubsetService {
   ): string[] {
     return elements.map(
       (e) =>
-        `Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(e)}')`,
+        `${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(e)}')`,
     );
   }
 
@@ -73,7 +73,7 @@ export class SubsetService {
       isPrivate: boolean,
     ) => {
       try {
-        const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/${segment}?$select=Name,Expression,Alias`;
+        const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/${segment}?$select=Name,Expression,Alias`;
         const response = await this.http.request<{
           value: Array<{ Name: string; Expression?: string; Alias?: string }>;
         }>("GET", path);
@@ -109,7 +109,7 @@ export class SubsetService {
     isPrivate = false,
   ): Promise<Subset> {
     const segment = isPrivate ? "PrivateSubsets" : "Subsets";
-    const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/${segment}('${odataKey(subsetName)}')?$expand=Elements($select=Name)&$select=Name,Expression,Alias`;
+    const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/${segment}('${odataKey(subsetName)}')?$expand=Elements($select=Name)&$select=Name,Expression,Alias`;
     const response = await this.http.request<{
       Name: string;
       Expression?: string;

@@ -22,7 +22,7 @@ import type {
 } from "./batch-service.js";
 import type { CellService } from "./cell-service.js";
 import { rethrowIfSystemic } from "./fallback.js";
-import { escapeOdataLiteral, odataKey } from "./odata-page.js";
+import { escapeOdataLiteral, hierarchyKey, odataKey } from "./odata-page.js";
 import { escapeMdxName, mdxString } from "../../lib/mdx.js";
 import { tm1NameEquals } from "../../lib/tm1-name.js";
 
@@ -130,7 +130,7 @@ export class ElementService {
     parentName: string,
     components: ReadonlyArray<{ name: string; weight?: number | undefined }>,
   ): Promise<void> {
-    const base = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')`;
+    const base = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}`;
     for (const c of components) {
       if (c.weight === undefined || c.weight === 1) continue;
       await this.http.request<void>(
@@ -151,7 +151,7 @@ export class ElementService {
     hierarchyName: string,
     element: ElementCreate,
   ): Promise<void> {
-    const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements`;
+    const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
     const body: Record<string, unknown> = {
       Name: element.name,
       Type: element.type,
@@ -162,7 +162,7 @@ export class ElementService {
       element.components.length > 0
     ) {
       body.Components = element.components.map((c) => ({
-        "@odata.id": `Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(c.name)}')`,
+        "@odata.id": `${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(c.name)}')`,
       }));
     }
     await this.http.request<void>("POST", path, body);
@@ -186,7 +186,7 @@ export class ElementService {
     elementName: string,
     update: ElementUpdate,
   ): Promise<{ typeChange: { from: string; to: string } | null }> {
-    const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(elementName)}')`;
+    const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(elementName)}')`;
     // Read the prior type so an in-place conversion is reported: turning a
     // Numeric element into Consolidated/String discards its leaf cell values.
     // Same probe and outage guard as bulkUpsert; an unreadable type reports
@@ -210,7 +210,7 @@ export class ElementService {
     }
     if (update.components !== undefined) {
       body.Components = update.components.map((c) => ({
-        "@odata.id": `Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(c.name)}')`,
+        "@odata.id": `${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(c.name)}')`,
       }));
     }
     await this.http.request<void>("PATCH", path, body);
@@ -241,7 +241,7 @@ export class ElementService {
     hierarchyName: string,
     elementName: string,
   ): Promise<void> {
-    const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(elementName)}')`;
+    const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(elementName)}')`;
     await this.http.request<void>("DELETE", path);
   }
 
@@ -288,7 +288,7 @@ export class ElementService {
     truncated: boolean;
   }> {
     const { pageSize, maxScan, filter, scopeTotal } = opts;
-    const hierarchyPath = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')`;
+    const hierarchyPath = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}`;
     // $orderby is mandatory with $skip — see odata-page.ts.
     const basePath =
       `${hierarchyPath}/Elements?$select=Name&$orderby=Name&$top=${pageSize}` +
@@ -371,7 +371,7 @@ export class ElementService {
         Type: number | string;
       }>(
         "GET",
-        `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(elementName)}')?$select=Name,Type`,
+        `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(elementName)}')?$select=Name,Type`,
       );
       return { name: e.Name, type: normalizeElementType(e.Type) };
     } catch (err) {
@@ -406,7 +406,7 @@ export class ElementService {
       const filter = encodeURIComponent(`Type eq 3 and (${clause})`);
       const page = await this.http.request<{ value: Array<{ Name: string }> }>(
         "GET",
-        `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements?$select=Name&$filter=${filter}`,
+        `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements?$select=Name&$filter=${filter}`,
       );
       for (const e of page.value) hits.push(e.Name);
     }
@@ -487,7 +487,7 @@ export class ElementService {
     typeChanges: Array<{ name: string; from: string; to: string }>;
   }> {
     const batch = this.batch!;
-    const baseUrl = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements`;
+    const baseUrl = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
     // Correlate by element INDEX, not name: names are caller-supplied and could
     // repeat, which would collapse two sub-responses onto one id.
     const idOf = (i: number): string => `e${i}`;
@@ -585,7 +585,7 @@ export class ElementService {
         path: `${baseUrl}('${odataKey(el.name)}')`,
         body: {
           Components: el.components.map((c) => ({
-            "@odata.id": `Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(c.name)}')`,
+            "@odata.id": `${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(c.name)}')`,
             Weight: c.weight,
           })),
         },
@@ -611,7 +611,7 @@ export class ElementService {
         edges.push({
           id: `e${edgeOwner.length}`,
           method: "PATCH",
-          path: `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Edges(ParentName='${odataKey(el.name)}',ComponentName='${odataKey(c.name)}')`,
+          path: `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Edges(ParentName='${odataKey(el.name)}',ComponentName='${odataKey(c.name)}')`,
           body: { Weight: c.weight },
         });
         edgeOwner.push(i);
@@ -638,7 +638,7 @@ export class ElementService {
   ): Promise<{
     typeChanges: Array<{ name: string; from: string; to: string }>;
   }> {
-    const baseUrl = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements`;
+    const baseUrl = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
 
     // Pass 1: Create/upsert all elements without components. Same-type element
     // writes are independent, so fan them out with bounded concurrency instead
@@ -727,7 +727,7 @@ export class ElementService {
         const path = `${baseUrl}('${odataKey(el.name)}')`;
         const body = {
           Components: el.components!.map((c) => ({
-            "@odata.id": `Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/Elements('${odataKey(c.name)}')`,
+            "@odata.id": `${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(c.name)}')`,
             Weight: c.weight,
           })),
         };
@@ -759,7 +759,7 @@ export class ElementService {
     dimensionName: string,
     hierarchyName: string,
   ): Promise<Array<{ name: string; type: "Numeric" | "String" | "Alias" }>> {
-    const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/ElementAttributes`;
+    const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/ElementAttributes`;
     const response = await this.http.request<{
       value: Array<{ Name: string; Type: string }>;
     }>("GET", path);
@@ -860,7 +860,7 @@ export class ElementService {
     attributeName: string,
     attributeType: "Numeric" | "String" | "Alias",
   ): Promise<void> {
-    const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')/ElementAttributes`;
+    const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/ElementAttributes`;
     await this.http.request<void>("POST", path, {
       Name: attributeName,
       Type: attributeType,

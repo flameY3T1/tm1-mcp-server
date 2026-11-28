@@ -8,9 +8,10 @@ import type { Hierarchy, HierarchyElement } from "../../types.js";
 import type { TM1HttpClient } from "../http.js";
 import {
   escapeOdataLiteral,
+  hierarchyKey,
+  odataKey,
   pageClauseList,
   readNestedCount,
-  odataKey,
 } from "./odata-page.js";
 
 // How many levels one nested $expand reaches. TM1 answered 20 on 11.8 and
@@ -140,7 +141,7 @@ export class HierarchyService {
     const pushDown = topN !== undefined && !needsClientPostFilter;
     if (pushDown) elementClauses.push(...pageClauseList({ top: topN, skip }));
 
-    const path = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')?$expand=Elements(${elementClauses.join(";")})`;
+    const path = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}?$expand=Elements(${elementClauses.join(";")})`;
     const rawResponse = await this.http.request<{
       Name: string;
       "Elements@odata.count"?: number;
@@ -249,7 +250,7 @@ export class HierarchyService {
     hierarchyName: string,
   ): Promise<string[]> {
     const path =
-      `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')` +
+      `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}` +
       `/Elements?$select=Name&$filter=${encodeURIComponent("Type eq 3")}`;
     const response = await this.http.request<{
       value?: Array<{ Name: string }>;
@@ -462,7 +463,7 @@ export class HierarchyService {
       expand = `${nav}($select=${select};$expand=${expand})`;
     }
     const path =
-      `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')` +
+      `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}` +
       `/Elements('${odataKey(element)}')?$select=${select}` +
       (levels > 0 ? `&$expand=${expand}` : "");
     try {
@@ -549,7 +550,7 @@ export class HierarchyService {
   async delete(dimensionName: string, hierarchyName: string): Promise<void> {
     await this.http.request<void>(
       "DELETE",
-      `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hierarchyName)}')`,
+      `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}`,
     );
   }
 }

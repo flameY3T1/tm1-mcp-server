@@ -90,6 +90,11 @@ export function odataKey(value: string): string {
   return encodeURIComponent(escapeOdataLiteral(String(value)));
 }
 
+/** `Dimensions(..)/Hierarchies(..)` with both keys escaped; no leading slash. */
+export function hierarchyKey(dimension: string, hierarchy: string): string {
+  return `Dimensions('${odataKey(dimension)}')/Hierarchies('${odataKey(hierarchy)}')`;
+}
+
 /** Join filter predicates with `and` into a `&$filter=…` fragment. Empty string when none. */
 export function filterClause(predicates: readonly string[]): string {
   return predicates.length === 0 ? "" : `&$filter=${predicates.join(" and ")}`;

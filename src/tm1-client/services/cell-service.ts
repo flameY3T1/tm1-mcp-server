@@ -18,7 +18,7 @@ import { mapSettledWithConcurrency } from "../../lib/concurrency.js";
 import { bindLeftOutSandbox } from "../../lib/cell-address.js";
 import { withSandboxParam } from "../../lib/sandbox-policy.js";
 import { freeCellset, transformCellsetResponse } from "./cellset-transform.js";
-import { odataKey } from "./odata-page.js";
+import { hierarchyKey, odataKey } from "./odata-page.js";
 
 /**
  * Split one entry of a cell coordinate into (hierarchy, element).
@@ -468,7 +468,7 @@ export class CellService {
     }
     return dims.map((d, i) => {
       const { hierarchy, element } = splitHierarchyQualified(elements[i]!, d);
-      return `Dimensions('${odataKey(d)}')/Hierarchies('${odataKey(hierarchy)}')/Elements('${odataKey(element)}')`;
+      return `${hierarchyKey(d, hierarchy)}/Elements('${odataKey(element)}')`;
     });
   }
 

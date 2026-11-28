@@ -7,13 +7,14 @@ import type { TM1HttpClient } from "../http.js";
 import { freeCellset } from "./cellset-transform.js";
 import {
   filterClause,
+  hierarchyKey,
   nameFilterPredicates,
+  odataKey,
   pageClauses,
   readCount,
   type NameFilterOpts,
-  type Paged,
   type PageOpts,
-  odataKey,
+  type Paged,
 } from "./odata-page.js";
 
 export type DefaultMemberSource =
@@ -297,7 +298,7 @@ export class DimensionService {
     hierarchyName?: string,
   ): Promise<DefaultMemberResolution> {
     const hier = hierarchyName ?? dimensionName;
-    const base = `/api/v1/Dimensions('${odataKey(dimensionName)}')/Hierarchies('${odataKey(hier)}')`;
+    const base = `/api/v1/${hierarchyKey(dimensionName, hier)}`;
 
     // Tier 1: explicit DefaultMember attribute.
     try {
