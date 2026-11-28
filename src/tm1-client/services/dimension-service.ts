@@ -415,9 +415,9 @@ export class DimensionService {
     if (stored && tm1NameKey(stored) === tm1NameKey(resolved.name)) {
       return { ...head, source: "defined", confidence: "high" };
     }
-    const stale = stored
-      ? `Stored default member '${stored}' is not in effect (element missing, or the hierarchy was not refreshed). `
-      : "";
+    const lead = stored
+      ? `Stored default member '${stored}' is not in effect (element missing, or the hierarchy was not refreshed)`
+      : "DefaultMember not maintained";
     // Unset, TM1 takes the first parentless element in insertion order
     // (measured on 11.8 and 12.5), which may be a stray leaf. Roots come
     // highest level first, so the sample leads with the consolidations and
@@ -440,7 +440,7 @@ export class DimensionService {
         ...head,
         source: "single_root",
         confidence: "medium",
-        warning: `${stale}DefaultMember not maintained — TM1 uses its unique parentless root.`,
+        warning: `${lead} — TM1 uses its unique parentless root.`,
       };
     }
     const topLevel = roots[0]?.level ?? 0;
@@ -450,7 +450,7 @@ export class DimensionService {
         source: "index_1",
         confidence: "low",
         alternatives: { roots, indexOne: resolved.name },
-        warning: `${stale}DefaultMember not maintained in a flat hierarchy — TM1 uses its first element '${resolved.name}'. That can be intended (a first version or scenario), but set the default or pin the slicer if it is not.`,
+        warning: `${lead} in a flat hierarchy — TM1 uses its first element '${resolved.name}'. That can be intended (a first version or scenario), but set the default or pin the slicer if it is not.`,
       };
     }
     if (resolved.level === 0) {
@@ -459,7 +459,7 @@ export class DimensionService {
         source: "first_root",
         confidence: "low",
         alternatives: { roots },
-        warning: `${stale}DefaultMember not maintained — TM1 uses leaf '${resolved.name}', the first parentless element in insertion order, although consolidated roots exist. A view that leaves this dimension out shows that one leaf only. The consolidated candidates lead ${sample}.`,
+        warning: `${lead} — TM1 uses leaf '${resolved.name}', the first parentless element in insertion order, although consolidated roots exist. A view that leaves this dimension out shows that one leaf only. The consolidated candidates lead ${sample}.`,
       };
     }
     return {
@@ -467,7 +467,7 @@ export class DimensionService {
       source: "first_root",
       confidence: "medium",
       alternatives: { roots },
-      warning: `${stale}DefaultMember not maintained — TM1 uses '${resolved.name}', the first of ${rootCount} parentless roots in insertion order. Inspect ${sample} to pick another.`,
+      warning: `${lead} — TM1 uses '${resolved.name}', the first of ${rootCount} parentless roots in insertion order. Inspect ${sample} to pick another.`,
     };
   }
 
