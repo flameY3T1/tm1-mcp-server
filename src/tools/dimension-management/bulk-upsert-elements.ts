@@ -29,9 +29,9 @@ const ElementSchema = z.object({
 export const registerBulkUpsertElements = defineTool({
   name: "tm1_bulk_upsert_elements",
   description: [
-    "Create or update multiple elements in a TM1 hierarchy in bulk (two-pass: leafs first, then consolidations).",
-    "Existing elements are updated; new elements are created.",
-    "IMPORTANT: List all Numeric/String leaf elements BEFORE Consolidated elements to avoid reference errors.",
+    "Create or update multiple elements in a TM1 hierarchy in bulk, in list order (any order of leaves and consolidations): missing elements are created in one atomic request, then types, components and weights are applied.",
+    "Existing elements are updated; a type change is reported in typeChanges.",
+    "Components are checked first: a child that exists nowhere, a String child or a cycle stops the call before anything is written.",
     "For a Consolidated element, a non-empty components list REPLACES its full child set (existing children not listed are dropped); omit components to leave children unchanged.",
   ],
   annotations: IDEMPOTENT_DESTRUCTIVE,
@@ -51,7 +51,7 @@ export const registerBulkUpsertElements = defineTool({
     const hier = hierarchyName ?? dimensionName;
     const { typeChanges } = await withToolHint(
       tm1Client.elements.bulkUpsert(dimensionName, hier, elements),
-      "Bulk upsert failed. Common causes: Consolidated element references a child that is not in this batch and does not exist yet (list leafs first), dimension/hierarchy name mismatch (tm1_list_dimensions to verify), or attempt to change an element's type (delete + recreate instead).",
+      "Bulk upsert failed. A VALIDATION_ERROR wrote nothing. Otherwise check the dimension and hierarchy names (tm1_list_dimensions); a failure in the type or components step can leave earlier entries applied, so read back with tm1_get_hierarchy.",
     );
     const counts = {
       N: elements.filter((e) => e.type === "Numeric").length,

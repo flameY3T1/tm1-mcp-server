@@ -81,7 +81,7 @@ datasource (562-589).
 
 ### dimension-management (12)
 
-- `tm1_bulk_upsert_elements` — Create or update multiple elements in a TM1 hierarchy in bulk (two-pass: leafs first, then consolidations)
+- `tm1_bulk_upsert_elements` — Create or update multiple elements in a TM1 hierarchy in bulk, in list order (any order of leaves and consolidations): missing elements are created in one atomi
 - `tm1_create_dimension` — Create a new TM1 dimension with a default hierarchy of the same name
 - `tm1_create_element` — Create a new element in a TM1 dimension hierarchy
 - `tm1_create_element_attribute` — Create an element attribute definition (schema) on a TM1 dimension
