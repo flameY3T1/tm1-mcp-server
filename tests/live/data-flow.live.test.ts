@@ -20,6 +20,7 @@ const VIEW = `${SANDBOX}_DF_VIEW`;
 const P_LIT = `${SANDBOX}_DF_LIT`;
 const P_PARAM = `${SANDBOX}_DF_PARAM`;
 const P_OTHER = `${SANDBOX}_DF_OTHER`;
+const P_SUB = `${SANDBOX}_DF_SUB`;
 const P_GONE = `${SANDBOX}_DF_GONE`;
 
 describe.skipIf(!LIVE_ENABLED)(
@@ -84,6 +85,13 @@ describe.skipIf(!LIVE_ENABLED)(
         processName: P_OTHER,
         prolog: prolog(`'${DST}'`, "sView"),
       });
+      // Reads some dimension through a subset: never a cube.
+      await h.ok("tm1_upsert_process", {
+        processName: P_SUB,
+        parameters: [{ name: "pDim", type: "String", defaultValue: "" }],
+        prolog:
+          "DataSourceType = 'SUBSET';\nDatasourceNameForServer = pDim;\nDatasourceDimensionSubset = 'All';",
+      });
       await h.ok("tm1_invalidate_callgraph_cache", {});
     }, 120_000);
 
@@ -112,6 +120,7 @@ describe.skipIf(!LIVE_ENABLED)(
         r.json.unresolvedDatasources as Array<{ process: string }>
       ).map((u) => u.process);
       expect(listed).not.toContain(P_OTHER);
+      expect(listed).not.toContain(P_SUB);
       const own = await h.ok("tm1_trace_data_flow", {
         cubeName: DST,
         direction: "downstream",
@@ -151,6 +160,11 @@ describe.skipIf(!LIVE_ENABLED)(
       expect(touching.find((p) => p.process === P_LIT)?.via).toContain(
         "view-native-title",
       );
+      expect(r.json.unresolvedDatasources).toContainEqual({
+        process: P_SUB,
+        variable: "DatasourceNameForServer",
+        expr: "pDim",
+      });
       expect(r.json.element.datasourceFetchErrors).toContainEqual(
         expect.objectContaining({
           process: P_GONE,
