@@ -136,6 +136,7 @@
     },
     "dimensions.resolveDefaultMember": {
       "alternatives?": {
+        "indexOne?": "string",
         "roots[]": {
           "level": "number",
           "name": "string"

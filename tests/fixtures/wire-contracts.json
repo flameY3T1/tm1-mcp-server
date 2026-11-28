@@ -1156,15 +1156,32 @@
     },
     "POST /api/v1/Dimensions('*')/Hierarchies('*')/Elements": {
       "@odata.context": "string",
-      "@odata.etag": "string",
-      "Attributes": {
+      "@odata.etag?": "string",
+      "Attributes?": {
         "Caption": "string"
       },
-      "Index": "number",
-      "Level": "number",
-      "Name": "string",
-      "Type": "string",
-      "UniqueName": "string"
+      "Index?": "number",
+      "Level?": "number",
+      "Name?": "string",
+      "Type?": "string",
+      "UniqueName?": "string",
+      "value[]?": {
+        "@odata.etag": "string",
+        "Attributes": {
+          "Caption": "string"
+        },
+        "Index": "number",
+        "Level": "number",
+        "Name": "string",
+        "Type": "string",
+        "UniqueName": "string"
+      }
+    },
+    "POST /api/v1/Dimensions('*')/Hierarchies('*')/Elements !400": {
+      "error": {
+        "code": "string",
+        "message": "string"
+      }
     },
     "POST /api/v1/Dimensions('*')/Hierarchies('*')/Elements('*')/Components": {
       "@odata.context": "string",

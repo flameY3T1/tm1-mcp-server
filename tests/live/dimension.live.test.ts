@@ -654,6 +654,36 @@ describe.skipIf(!LIVE_ENABLED)("live: default member resolution", () => {
         `/api/v1/Dimensions('${D3}')/Hierarchies('${D3}')/Elements?$select=Name&$orderby=Index`,
       );
       expect(r.value.map((e) => e.Name)).toEqual([...names, "Total"]);
+
+      // Re-upsert with existing names in the middle and one type change: the
+      // new ones append in list order, the existing keep their place.
+      const again = await h.ok("tm1_bulk_upsert_elements", {
+        dimensionName: D3,
+        elements: [
+          { name: "n_a", type: "Numeric" },
+          { name: "O03", type: "String" }, // exists as o03, other case
+          { name: "n_b", type: "Numeric" },
+          { name: "o05", type: "Numeric" },
+          { name: "n_c", type: "Numeric" },
+        ],
+      });
+      expect(again.json.typeChanges).toEqual([
+        { name: "O03", from: "Numeric", to: "String" },
+      ]);
+      const r2 = await raw().request<{
+        value: Array<{ Name: string; Type: string }>;
+      }>(
+        "GET",
+        `/api/v1/Dimensions('${D3}')/Hierarchies('${D3}')/Elements?$select=Name,Type&$orderby=Index`,
+      );
+      expect(r2.value.map((e) => e.Name)).toEqual([
+        ...names,
+        "Total",
+        "n_a",
+        "n_b",
+        "n_c",
+      ]);
+      expect(r2.value.find((e) => e.Name === "o03")?.Type).toBe("String");
     } finally {
       await h.call("tm1_delete_dimension", { dimensionName: D3, confirm: D3 });
     }

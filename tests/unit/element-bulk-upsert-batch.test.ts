@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { contractCheckedHttp } from "../helpers/contract-http.js";
 import { ElementService } from "../../src/tm1-client/services/element-service.js";
 import {
+  BATCH_PROBE_ID,
   BatchService,
   BatchUnsupportedError,
 } from "../../src/tm1-client/services/batch-service.js";
@@ -10,37 +11,53 @@ import type { CellService } from "../../src/tm1-client/services/cell-service.js"
 import type { ElementCreate } from "../../src/types.js";
 import { TM1Error, TM1ErrorCode } from "../../src/types.js";
 
-// bulkUpsert prefers OData $batch and falls back to the per-request fan-out.
-// These pin the batch path against the SAME contract the per-request path has
-// (element-bulk-upsert.test.ts): pass barrier, typeChanges in element order,
-// throw-on-any-hard-failure — plus the fallback and its safety rules.
+// bulkUpsert creates with one atomic Elements POST (order kept, nothing
+// created when one entry is refused; measured on 11.8 and 12.5) and batches
+// the later passes. These pin that path against the SAME contract the
+// per-request path has (element-bulk-upsert.test.ts): pass barrier,
+// typeChanges in element order, throw-on-any-hard-failure — plus the fallback.
 
 type SubRequest = { id: string; method: string; url: string; body?: unknown };
 type SubResponse = { id: string; status: number; body?: unknown };
+type Created = { Name: string; Type: string };
 
 interface FakeOpts {
+  /** Elements the hierarchy already holds: name -> type. */
+  existing?: Record<string, string>;
   /** Per-sub-request outcome. Return a status (+body) or undefined for 200. */
   onSub?: (r: SubRequest) => SubResponse | undefined;
-  /** Fail the whole envelope. */
+  /** Fail every envelope. */
   throwOnBatch?: Error;
-  /** Server major version (default 11). */
-  version?: 11 | 12;
-  /** Per-request outcome; a thrown error is the server's answer. */
-  onRequest?: (method: string, path: string, body: unknown) => void;
+  /** Refuse an Elements POST with this error. */
+  rejectCreate?: (list: Created[]) => TM1Error | undefined;
 }
+
+const exists = (name: string) =>
+  new TM1Error({
+    code: TM1ErrorCode.TM1_ERROR,
+    httpStatus: 400,
+    message: `An element with name "${name}" already exists. Failed to create element.`,
+  });
 
 function makeService(opts: FakeOpts = {}): {
   svc: ElementService;
   batches: SubRequest[][];
+  posts: Created[][];
   perRequest: Array<{ method: string; path: string }>;
 } {
   const batches: SubRequest[][] = [];
+  const posts: Created[][] = [];
   const perRequest: Array<{ method: string; path: string }> = [];
+  const store = new Map(Object.entries(opts.existing ?? {}));
   const http = contractCheckedHttp({
     async request<T>(method: string, path: string, body?: unknown): Promise<T> {
       if (path === "/api/v1/$batch") {
         if (opts.throwOnBatch) throw opts.throwOnBatch;
         const requests = (body as { requests: SubRequest[] }).requests;
+        if (requests.length === 1 && requests[0].id === BATCH_PROBE_ID)
+          return {
+            responses: [{ id: BATCH_PROBE_ID, status: 200, body: {} }],
+          } as T;
         batches.push(requests);
         return {
           responses: requests.map(
@@ -49,89 +66,58 @@ function makeService(opts: FakeOpts = {}): {
         } as T;
       }
       perRequest.push({ method, path });
-      opts.onRequest?.(method, path, body);
+      if (method === "POST" && Array.isArray(body)) {
+        const list = body as Created[];
+        posts.push(list);
+        const refused = opts.rejectCreate?.(list);
+        if (refused) throw refused;
+        // TM1 compares names without case and spaces.
+        const key = (n: string) => n.toLowerCase().replace(/ /g, "");
+        const clash = list.find((e) =>
+          [...store.keys()].some((k) => key(k) === key(e.Name)),
+        );
+        if (clash) throw exists(clash.Name);
+        for (const e of list) store.set(e.Name, e.Type);
+        return { value: [] } as T;
+      }
+      if (method === "GET" && path.endsWith("/Elements?$select=Name,Type"))
+        return {
+          value: [...store].map(([Name, Type]) => ({ Name, Type })),
+        } as T;
+      if (method === "POST") {
+        const e = body as Created;
+        if (store.has(e.Name)) throw exists(e.Name);
+        store.set(e.Name, e.Type);
+      }
+      if (method === "GET") {
+        const name = /Elements\('([^']+)'\)/.exec(path)?.[1] ?? "";
+        return { Type: store.get(name) ?? "Numeric" } as T;
+      }
       return undefined as T;
     },
-    version: opts.version ?? 11,
   } as unknown as TM1HttpClient);
   const cells = {} as unknown as CellService;
   const batch = new BatchService(http);
-  return { svc: new ElementService(http, cells, batch), batches, perRequest };
+  return {
+    svc: new ElementService(http, cells, batch),
+    batches,
+    posts,
+    perRequest,
+  };
 }
-
-const alreadyExists = (id: string): SubResponse => ({
-  id,
-  status: 400,
-  body: {
-    error: {
-      message:
-        'An element with name "x" already exists. Failed to create element.',
-    },
-  },
-});
 
 const isComponentsPatch = (r: SubRequest): boolean =>
   r.method === "PATCH" &&
   !!(r.body as { Components?: unknown } | undefined)?.Components;
 
-describe("ElementService.bulkUpsert — $batch path", () => {
-  // v12 runs batch sub-requests in any order (measured on 12.5), and the
-  // creation order is the element order TM1 keeps.
-  it("v12: creates one at a time in list order, then batches the rest", async () => {
-    const { svc, batches, perRequest } = makeService({
-      version: 12,
-      onRequest: (method, _path, body) => {
-        if (method === "POST" && (body as { Name: string }).Name === "L2")
-          throw new TM1Error({
-            code: TM1ErrorCode.TM1_ERROR,
-            message: 'An element with name "L2" already exists.',
-            httpStatus: 400,
-          });
-      },
-      onSub: (r) =>
-        r.method === "GET"
-          ? { id: r.id, status: 200, body: { Type: "Numeric" } }
-          : undefined,
-    });
-    const elements: ElementCreate[] = [
-      { name: "L1", type: "Numeric" },
-      { name: "L2", type: "Numeric" },
-      {
-        name: "C1",
-        type: "Consolidated",
-        components: [{ name: "L1", weight: 1 }],
-      },
-    ];
+const WITH_CONSOL: ElementCreate[] = [
+  { name: "L1", type: "Numeric" },
+  { name: "C1", type: "Consolidated", components: [{ name: "L1", weight: 1 }] },
+];
 
-    const res = await svc.bulkUpsert("Dim", "Dim", elements);
-
-    expect(perRequest.map((r) => r.method)).toEqual(["POST", "POST", "POST"]);
-    expect(batches.flat().some((r) => r.method === "POST")).toBe(false);
-    // The element that existed still takes the upsert path.
-    expect(batches.flat().filter((r) => r.method === "GET")).toHaveLength(1);
-    expect(batches.flat().some(isComponentsPatch)).toBe(true);
-    expect(res.typeChanges).toEqual([]);
-  });
-
-  it("v12: a create that fails for another reason aborts before any batch", async () => {
-    const { svc, batches } = makeService({
-      version: 12,
-      onRequest: () => {
-        throw new TM1Error({
-          code: TM1ErrorCode.TM1_ERROR,
-          message: "ObjectNameInvalid",
-          httpStatus: 400,
-        });
-      },
-    });
-    await expect(
-      svc.bulkUpsert("Dim", "Dim", [{ name: "bad}", type: "Numeric" }]),
-    ).rejects.toThrow("ObjectNameInvalid");
-    expect(batches).toHaveLength(0);
-  });
-
-  it("creates every element in ONE batch instead of one call each", async () => {
-    const { svc, batches, perRequest } = makeService();
+describe("ElementService.bulkUpsert — create and $batch path", () => {
+  it("creates every element in ONE Elements POST, in list order", async () => {
+    const { svc, posts, batches } = makeService();
     const elements: ElementCreate[] = Array.from({ length: 50 }, (_, i) => ({
       name: `L${i}`,
       type: "Numeric",
@@ -139,19 +125,51 @@ describe("ElementService.bulkUpsert — $batch path", () => {
 
     await svc.bulkUpsert("Dim", "Dim", elements);
 
-    // No element ever goes out as its own HTTP request.
-    expect(perRequest).toHaveLength(0);
-    const creates = batches.flat().filter((r) => r.method === "POST");
-    expect(creates).toHaveLength(50);
-    expect(creates[0].url).toBe(
-      "Dimensions('Dim')/Hierarchies('Dim')/Elements",
-    );
-    expect(creates[0].body).toEqual({ Name: "L0", Type: "Numeric" });
+    expect(posts).toHaveLength(1);
+    expect(posts[0].map((e) => e.Name)).toEqual(elements.map((e) => e.name));
+    expect(posts[0][0]).toEqual({ Name: "L0", Type: "Numeric" });
+    expect(batches.flat().some((r) => r.method === "POST")).toBe(false);
   });
 
-  it("holds the pass barrier: no Components PATCH before the last leaf create", async () => {
-    const { svc, batches } = makeService();
-    const elements: ElementCreate[] = [
+  it("on 'already exists' reads names once and posts only the missing ones, in order", async () => {
+    const { svc, posts, perRequest } = makeService({
+      existing: { B: "Numeric" },
+    });
+    const { typeChanges } = await svc.bulkUpsert("Dim", "Dim", [
+      { name: "A", type: "Numeric" },
+      { name: "b", type: "Numeric" }, // TM1 names ignore case and spaces
+      { name: "C", type: "Numeric" },
+    ]);
+    expect(posts.map((p) => p.map((e) => e.Name))).toEqual([
+      ["A", "b", "C"],
+      ["A", "C"],
+    ]);
+    expect(
+      perRequest.filter((r) => r.method === "GET").map((r) => r.path),
+    ).toEqual([
+      "/api/v1/Dimensions('Dim')/Hierarchies('Dim')/Elements?$select=Name,Type",
+    ]);
+    expect(typeChanges).toEqual([]);
+  });
+
+  it("a create refused for another reason aborts before any batch", async () => {
+    const { svc, batches } = makeService({
+      rejectCreate: () =>
+        new TM1Error({
+          code: TM1ErrorCode.TM1_ERROR,
+          message: "Invalid element name",
+          httpStatus: 400,
+        }),
+    });
+    await expect(svc.bulkUpsert("Dim", "Dim", WITH_CONSOL)).rejects.toThrow(
+      "Invalid element name",
+    );
+    expect(batches).toHaveLength(0);
+  });
+
+  it("holds the pass barrier: the Components PATCH comes after the create", async () => {
+    const { svc, batches, posts } = makeService();
+    await svc.bulkUpsert("Dim", "Dim", [
       { name: "L1", type: "Numeric" },
       { name: "L2", type: "Numeric" },
       {
@@ -164,17 +182,11 @@ describe("ElementService.bulkUpsert — $batch path", () => {
         type: "Consolidated",
         components: [{ name: "L2", weight: -1 }],
       },
-    ];
-    await svc.bulkUpsert("Dim", "Dim", elements);
-
+    ]);
+    expect(posts).toHaveLength(1);
     const flat = batches.flat();
-    const lastPost = flat.reduce(
-      (acc, r, i) => (r.method === "POST" ? i : acc),
-      -1,
-    );
     const firstComponents = flat.findIndex(isComponentsPatch);
-    expect(lastPost).toBeGreaterThanOrEqual(0);
-    expect(firstComponents).toBeGreaterThan(lastPost);
+    expect(firstComponents).toBeGreaterThanOrEqual(0);
     // Components arrive as OData refs with their weights.
     expect(
       (flat[firstComponents].body as { Components: unknown[] }).Components,
@@ -197,22 +209,8 @@ describe("ElementService.bulkUpsert — $batch path", () => {
   });
 
   it("reports type changes in element order and patches only what differs", async () => {
-    // E1/E2/E3 all exist. E1 String->Numeric (change), E2 same type (no write),
-    // E3 Numeric->String (change).
-    const existingType: Record<string, string> = {
-      E1: "String",
-      E2: "Numeric",
-      E3: "Numeric",
-    };
     const { svc, batches } = makeService({
-      onSub: (r) => {
-        if (r.method === "POST") return alreadyExists(r.id);
-        if (r.method === "GET") {
-          const name = /Elements\('([^']+)'\)/.exec(r.url)![1];
-          return { id: r.id, status: 200, body: { Type: existingType[name] } };
-        }
-        return undefined;
-      },
+      existing: { E1: "String", E2: "Numeric", E3: "Numeric" },
     });
 
     const { typeChanges } = await svc.bulkUpsert("Dim", "Dim", [
@@ -225,137 +223,62 @@ describe("ElementService.bulkUpsert — $batch path", () => {
       { name: "E1", from: "String", to: "Numeric" },
       { name: "E3", from: "Numeric", to: "String" },
     ]);
-    // E2 is untouched — no pointless write.
-    const typePatches = batches.flat().filter((r) => r.method === "PATCH");
-    expect(typePatches.map((r) => r.url)).toEqual([
+    // E2 is untouched — no pointless write, and no per-element type probe.
+    const flat = batches.flat();
+    expect(flat.some((r) => r.method === "GET")).toBe(false);
+    expect(flat.filter((r) => r.method === "PATCH").map((r) => r.url)).toEqual([
       "Dimensions('Dim')/Hierarchies('Dim')/Elements('E1')",
       "Dimensions('Dim')/Hierarchies('Dim')/Elements('E3')",
     ]);
   });
 
-  it("patches unconditionally, and reports no change, when the prior type is unreadable", async () => {
-    const { svc, batches } = makeService({
-      onSub: (r) => {
-        if (r.method === "POST") return alreadyExists(r.id);
-        if (r.method === "GET") {
-          return {
-            id: r.id,
-            status: 404,
-            body: { error: { message: "not found" } },
-          };
-        }
-        return undefined;
-      },
-    });
+  it("a repeated name counts as existing, with the type its first occurrence got", async () => {
+    const { svc, posts, batches } = makeService();
     const { typeChanges } = await svc.bulkUpsert("Dim", "Dim", [
-      { name: "E1", type: "Numeric" },
+      { name: "DUP", type: "Numeric" },
+      { name: "dup", type: "String" },
     ]);
-    expect(typeChanges).toEqual([]);
-    const patches = batches.flat().filter((r) => r.method === "PATCH");
-    expect(patches).toHaveLength(1);
-    expect(patches[0].body).toEqual({ Type: "Numeric" });
-  });
-
-  // The type probe decides whether the Type gets PATCHed. A systemic failure
-  // (expired session, socket death) must NOT read as "type unreadable": that
-  // would rewrite the type and discard the element's leaf cell values on a
-  // blip, and report nothing in typeChanges. Mirrors the per-request guard.
-  it("propagates a systemic probe failure instead of patching the type", async () => {
-    const { svc, batches } = makeService({
-      onSub: (r) => {
-        if (r.method === "POST") return alreadyExists(r.id);
-        if (r.method === "GET") {
-          return {
-            id: r.id,
-            status: 401,
-            body: { error: { message: "Authentication failed" } },
-          };
-        }
-        return undefined;
-      },
-    });
-
-    await expect(
-      svc.bulkUpsert("Dim", "Dim", [{ name: "E1", type: "String" }]),
-    ).rejects.toMatchObject({ code: TM1ErrorCode.AUTH_FAILED });
-    // Nothing was rewritten.
-    expect(batches.flat().filter((r) => r.method === "PATCH")).toHaveLength(0);
-  });
-
-  // "already exists" is matched on the message TEXT, so the sub-response error
-  // must carry that text even when the body is not the familiar
-  // {error:{message}} envelope — otherwise a re-upsert throws instead of
-  // updating.
-  it("still recognises already-exists when the error body shape is unfamiliar", async () => {
-    const { svc } = makeService({
-      onSub: (r) => {
-        if (r.method === "POST") {
-          return {
-            id: r.id,
-            status: 400,
-            body: { Message: 'An element with name "E1" already exists.' },
-          };
-        }
-        if (r.method === "GET")
-          return { id: r.id, status: 200, body: { Type: "Numeric" } };
-        return undefined;
-      },
-    });
-
-    await expect(
-      svc.bulkUpsert("Dim", "Dim", [{ name: "E1", type: "Numeric" }]),
-    ).resolves.toEqual({
-      typeChanges: [],
-    });
-  });
-
-  it("uses element index (not name) to correlate, so duplicate names cannot collide", async () => {
-    const { svc, batches } = makeService();
-    await svc.bulkUpsert("Dim", "Dim", [
-      { name: "DUP", type: "Numeric" },
-      { name: "DUP", type: "Numeric" },
+    expect(posts).toEqual([[{ Name: "DUP", Type: "Numeric" }]]);
+    expect(typeChanges).toEqual([
+      { name: "dup", from: "Numeric", to: "String" },
     ]);
     const ids = batches.flat().map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("rejects with the FIRST failure in element order, before pass 2", async () => {
-    const { svc, batches } = makeService({
-      onSub: (r) => {
-        const name = (r.body as { Name?: string } | undefined)?.Name;
-        if (name === "L2") {
-          return {
-            id: r.id,
-            status: 400,
-            body: { error: { message: "Invalid element type L2" } },
-          };
-        }
-        if (name === "L3") {
-          return {
-            id: r.id,
-            status: 400,
-            body: { error: { message: "Invalid element type L3" } },
-          };
-        }
-        return undefined;
+  it("propagates a systemic failure of the name read instead of guessing", async () => {
+    const http = contractCheckedHttp({
+      async request<T>(method: string): Promise<T> {
+        if (method === "POST") throw exists("E1");
+        throw new TM1Error({
+          code: TM1ErrorCode.AUTH_FAILED,
+          httpStatus: 401,
+          message: "Authentication failed",
+        });
       },
-    });
-
+    } as unknown as TM1HttpClient);
+    const svc = new ElementService(
+      http,
+      {} as unknown as CellService,
+      new BatchService(http),
+    );
     await expect(
-      svc.bulkUpsert("Dim", "Dim", [
-        { name: "L1", type: "Numeric" },
-        { name: "L2", type: "Numeric" },
-        { name: "L3", type: "Numeric" },
-        {
-          name: "C1",
-          type: "Consolidated",
-          components: [{ name: "L1", weight: 1 }],
-        },
-      ]),
-    ).rejects.toMatchObject({ message: expect.stringContaining("L2") });
+      svc.bulkUpsert("Dim", "Dim", [{ name: "E1", type: "String" }]),
+    ).rejects.toMatchObject({ code: TM1ErrorCode.AUTH_FAILED });
+  });
 
-    // Barrier held — the consolidation write never ran.
-    expect(batches.flat().some(isComponentsPatch)).toBe(false);
+  // BatchService pulls the error text out of a sub-response whatever its body
+  // shape; a Components refusal in an unfamiliar shape must still surface it.
+  it("surfaces a sub-request error whose body shape is unfamiliar", async () => {
+    const { svc } = makeService({
+      onSub: (r) =>
+        isComponentsPatch(r)
+          ? { id: r.id, status: 400, body: { Message: "bad component ref" } }
+          : undefined,
+    });
+    await expect(svc.bulkUpsert("Dim", "Dim", WITH_CONSOL)).rejects.toThrow(
+      "bad component ref",
+    );
   });
 
   it("rejects when a Components PATCH fails", async () => {
@@ -370,21 +293,14 @@ describe("ElementService.bulkUpsert — $batch path", () => {
           : undefined,
     });
     await expect(
-      svc.bulkUpsert("Dim", "Dim", [
-        { name: "L1", type: "Numeric" },
-        {
-          name: "C1",
-          type: "Consolidated",
-          components: [{ name: "L1", weight: 1 }],
-        },
-      ]),
+      svc.bulkUpsert("Dim", "Dim", WITH_CONSOL),
     ).rejects.toMatchObject({ message: "bad component ref" });
   });
 });
 
 describe("ElementService.bulkUpsert — fallback to the per-request path", () => {
   it("falls back when the server has no $batch endpoint", async () => {
-    const { svc, perRequest } = makeService({
+    const { svc, perRequest, posts } = makeService({
       throwOnBatch: new TM1Error({
         code: TM1ErrorCode.NOT_FOUND,
         message: "no $batch here",
@@ -392,18 +308,12 @@ describe("ElementService.bulkUpsert — fallback to the per-request path", () =>
       }),
     });
 
-    const { typeChanges } = await svc.bulkUpsert("Dim", "Dim", [
-      { name: "L1", type: "Numeric" },
-      {
-        name: "C1",
-        type: "Consolidated",
-        components: [{ name: "L1", weight: 1 }],
-      },
-    ]);
+    const { typeChanges } = await svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
 
     expect(typeChanges).toEqual([]);
-    // The old path ran: one POST per element plus the Components PATCH.
-    expect(perRequest.filter((c) => c.method === "POST")).toHaveLength(2);
+    expect(posts).toHaveLength(1);
+    // The per-request path finished the job: the Components PATCH went out
+    // on its own.
     expect(perRequest.filter((c) => c.method === "PATCH")).toHaveLength(1);
   });
 
@@ -428,8 +338,8 @@ describe("ElementService.bulkUpsert — fallback to the per-request path", () =>
       new BatchService(http),
     );
 
-    await svc.bulkUpsert("Dim", "Dim", [{ name: "L1", type: "Numeric" }]);
-    await svc.bulkUpsert("Dim", "Dim", [{ name: "L2", type: "Numeric" }]);
+    await svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
+    await svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
     expect(batchAttempts).toBe(1);
   });
 
@@ -439,10 +349,9 @@ describe("ElementService.bulkUpsert — fallback to the per-request path", () =>
       message: "socket died",
     });
     const { svc, perRequest } = makeService({ throwOnBatch: boom });
-    await expect(
-      svc.bulkUpsert("Dim", "Dim", [{ name: "L1", type: "Numeric" }]),
-    ).rejects.toBe(boom);
-    expect(perRequest).toHaveLength(0);
+    await expect(svc.bulkUpsert("Dim", "Dim", WITH_CONSOL)).rejects.toBe(boom);
+    // Only the create went out; nothing was replayed per element.
+    expect(perRequest).toHaveLength(1);
   });
 
   it("does NOT fall back on a sub-request failure — that is a real element error", async () => {
@@ -454,9 +363,9 @@ describe("ElementService.bulkUpsert — fallback to the per-request path", () =>
       }),
     });
     await expect(
-      svc.bulkUpsert("Dim", "Dim", [{ name: "L1", type: "Numeric" }]),
+      svc.bulkUpsert("Dim", "Dim", WITH_CONSOL),
     ).rejects.toMatchObject({ message: "Invalid element type" });
-    expect(perRequest).toHaveLength(0);
+    expect(perRequest).toHaveLength(1);
   });
 
   it("uses the per-request path when no BatchService is wired", async () => {
@@ -480,9 +389,7 @@ describe("ElementService.bulkUpsert — fallback to the per-request path", () =>
     // A BatchUnsupportedError thrown by the transport stub is not a TM1Error, so
     // it propagates out of BatchService untouched — bulkUpsert must still treat
     // it as "no batch" and complete via the fallback.
-    await expect(
-      svc.bulkUpsert("Dim", "Dim", [{ name: "L1", type: "Numeric" }]),
-    ).resolves.toEqual({
+    await expect(svc.bulkUpsert("Dim", "Dim", WITH_CONSOL)).resolves.toEqual({
       typeChanges: [],
     });
   });

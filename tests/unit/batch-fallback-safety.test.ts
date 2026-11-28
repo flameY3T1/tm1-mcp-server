@@ -1,8 +1,9 @@
 // The safety argument for bulkUpsert's $batch -> per-request fallback rests on
-// one invariant: the ONLY pass that can run inside the fallback-eligible window
-// is pass 1a, which is create-only. Everything destructive (pass 1c Type PATCH,
-// pass 2 Components) runs strictly after a batch has succeeded, and a batch
-// failing after that propagates instead of falling back.
+// one invariant: no destructive pass (pass 1c Type PATCH, pass 2 Components)
+// can run inside the fallback-eligible window. Creating does not batch (one
+// atomic Elements POST), and BatchService.ensureSupported() settles $batch
+// support with a read-only probe before the first destructive envelope, so a
+// batch failing after that propagates instead of falling back.
 //
 // That invariant is a property of pass ORDER, not something the type system
 // enforces — pull a destructive pass forward and the fallback silently starts
@@ -26,10 +27,13 @@
 //
 // Modelled (deliberately, because the invariant needs it):
 //   - An element store keyed by name, each with `type` and `hasLeafData`.
-//   - POST create: rejects a duplicate name with a TM1Error carrying
-//     httpStatus 400 and the v11 wording `An element with name "X" already
-//     exists.` — v11 really does answer 400 here, not 409.
-//   - GET: returns the stored `Type` only.
+//   - POST create, one element or an Elements array: rejects a name that
+//     exists with a TM1Error carrying httpStatus 400 and the v11 wording
+//     `An element with name "X" already exists.` — v11 really does answer 400
+//     here, not 409. An array is atomic: one existing name creates nothing
+//     (measured on 11.8 and 12.5).
+//   - GET of one element: returns the stored `Type` only. GET of the
+//     collection: every element's `Name` and `Type`.
 //   - PATCH `Type`: applied in place; a Numeric -> non-Numeric change on an
 //     element with `hasLeafData` is recorded in `destructive` and clears
 //     `hasLeafData` — this stands in for TM1 discarding leaf cell values on
@@ -39,8 +43,9 @@
 //   - $batch envelopes: sub-requests are applied IN ORDER and each one COMMITS
 //     as it is applied, so an injected failure at index N leaves 0..N-1
 //     committed — the non-atomicity that is the whole point of this file.
-//   - BatchService's counter-probe (`BATCH_PROBE_ID`): answered with a canned
-//     200 without touching state or the envelope counter.
+//   - BatchService's probe (`BATCH_PROBE_ID`, sent by ensureSupported and the
+//     counter-probe): answered with a canned 200, or refused with
+//     `probeStatus`, without touching state or the envelope counter.
 //   - Injected failures: one configurable (envelope index, sub-request index,
 //     status) throw, defaulting to 500.
 //
@@ -106,6 +111,8 @@ class StatefulElementBatchModel {
   constructor(
     seed: Record<string, { type: string; hasLeafData?: boolean }>,
     private readonly inject?: Injection,
+    /** Refuse every $batch envelope, the probe included, with this status. */
+    private readonly noBatchStatus?: number,
   ) {
     for (const [name, v] of Object.entries(seed)) {
       this.elements.set(name, {
@@ -115,9 +122,10 @@ class StatefulElementBatchModel {
     }
   }
 
-  private kind(method: string, body: unknown): string {
+  private kind(method: string, path: string, body: unknown): string {
     if (method === "POST") return "POST create";
-    if (method === "GET") return "GET type";
+    if (method === "GET")
+      return /Elements\('/.test(path) ? "GET type" : "GET names";
     const b = body as { Type?: unknown; Components?: unknown } | undefined;
     if (b?.Components !== undefined) return "PATCH components";
     if (b?.Type !== undefined) return "PATCH type";
@@ -126,16 +134,26 @@ class StatefulElementBatchModel {
 
   private apply(method: string, path: string, body: unknown): unknown {
     if (method === "POST") {
-      const b = body as { Name: string; Type: string };
-      if (this.elements.has(b.Name)) {
+      const list = (Array.isArray(body) ? body : [body]) as Array<{
+        Name: string;
+        Type: string;
+      }>;
+      const clash = list.find((b) => this.elements.has(b.Name));
+      if (clash) {
         throw new TM1Error({
           code: TM1ErrorCode.TM1_ERROR,
           httpStatus: 400,
-          message: `An element with name "${b.Name}" already exists. Failed to create element.`,
+          message: `An element with name "${clash.Name}" already exists. Failed to create element.`,
         });
       }
-      this.elements.set(b.Name, { type: b.Type, hasLeafData: false });
-      return {};
+      for (const b of list)
+        this.elements.set(b.Name, { type: b.Type, hasLeafData: false });
+      return Array.isArray(body) ? { value: [] } : {};
+    }
+    if (method === "GET" && !/Elements\('/.test(path)) {
+      return {
+        value: [...this.elements].map(([Name, e]) => ({ Name, Type: e.type })),
+      };
     }
     const name = /Elements\('([^']*)'\)/.exec(path)?.[1] ?? "";
     const el = this.elements.get(name);
@@ -169,8 +187,15 @@ class StatefulElementBatchModel {
         path: string,
         body?: unknown,
       ): Promise<T> => {
+        if (path === "/api/v1/$batch" && this.noBatchStatus) {
+          throw new TM1Error({
+            code: TM1ErrorCode.NOT_FOUND,
+            httpStatus: this.noBatchStatus,
+            message: "no $batch here",
+          });
+        }
         if (path !== "/api/v1/$batch") {
-          this.perRequestApplied.push(this.kind(method, body));
+          this.perRequestApplied.push(this.kind(method, path, body));
           return this.apply(method, path, body) as T;
         }
         const requests = (
@@ -213,7 +238,7 @@ class StatefulElementBatchModel {
               message: `injected HTTP ${status} on $batch envelope ${seq}`,
             });
           }
-          this.batchApplied.push(this.kind(r.method, r.body));
+          this.batchApplied.push(this.kind(r.method, r.url, r.body));
           try {
             responses.push({
               id: r.id,
@@ -274,8 +299,12 @@ const ELEMENTS: ElementCreate[] = [
   },
 ];
 
+// What pass 1 sends on its own: the atomic create, and on "already exists"
+// the name read and the create of the rest.
+const CREATE_ONLY = ["POST create", "GET names", "POST create"];
+
 describe("bulkUpsert $batch fallback safety", () => {
-  it("a partially committed first envelope falls back without repeating destructive work", async () => {
+  it("no $batch: the probe falls back before any destructive write, same end state", async () => {
     // Reference: what the per-request path alone produces.
     const ref = new StatefulElementBatchModel(SEED);
     const refResult = await serviceFor(ref, false).bulkUpsert(
@@ -287,19 +316,11 @@ describe("bulkUpsert $batch fallback safety", () => {
       "seedNumericWithData:Numeric->Consolidated",
     ]);
 
-    // Same workload, but the first envelope dies after committing 3 creates.
-    const f = new StatefulElementBatchModel(SEED, {
-      envelope: 0,
-      applyBefore: 3,
-    });
+    const f = new StatefulElementBatchModel(SEED, undefined, 404);
     const result = await serviceFor(f, true).bulkUpsert("Dim", "Dim", ELEMENTS);
 
-    // Only creates can ever be in flight in the fallback-eligible window. If a
-    // destructive pass is ever moved ahead of the first successful batch, this
-    // is the assertion that fails.
-    expect([...new Set(f.batchApplied)]).toEqual(["POST create"]);
-    // Committed creates were replayed, yet the destructive conversion happened
-    // exactly once and the end state matches a clean per-request run.
+    // Nothing ever ran inside an envelope, so nothing can have been replayed.
+    expect(f.batchApplied).toEqual([]);
     expect(f.destructive).toEqual([
       "seedNumericWithData:Numeric->Consolidated",
     ]);
@@ -307,31 +328,35 @@ describe("bulkUpsert $batch fallback safety", () => {
     expect(result.typeChanges).toEqual(refResult.typeChanges);
   });
 
-  it("a first-envelope 400 whose counter-probe passes propagates instead of falling back", async () => {
-    // The other side of the coin: the first envelope fails 400, but $batch
-    // itself demonstrably works (the counter-probe gets a clean envelope back).
-    // The 400 was therefore about the payload, and treating it as "this server
-    // has no $batch" would drop the whole session onto the per-request path for
-    // a reason that will never be true again. It must surface as a real error —
-    // and, exactly as with the post-success case, must not silently re-drive
-    // the writes down the other path.
-    const f = new StatefulElementBatchModel(SEED, {
+  it("the probe settles support, so a partially committed destructive envelope propagates", async () => {
+    // Envelope 0 is the Type PATCH pass. It dies after applying the
+    // conversion. Before ensureSupported this was the first envelope and
+    // fell back, re-probed the converted type and reported no typeChange.
+    const seed = {
+      n1: { type: "Numeric", hasLeafData: true },
+      n2: { type: "Numeric", hasLeafData: true },
+    };
+    const f = new StatefulElementBatchModel(seed, {
       envelope: 0,
-      applyBefore: 3,
-      status: 400,
+      applyBefore: 1,
     });
 
     await expect(
-      serviceFor(f, true).bulkUpsert("Dim", "Dim", ELEMENTS),
+      serviceFor(f, true).bulkUpsert("Dim", "Dim", [
+        { name: "n1", type: "Consolidated" },
+        { name: "n2", type: "Consolidated" },
+      ]),
     ).rejects.toThrow(TM1Error);
-    expect(f.perRequestApplied).toEqual([]);
+    expect(f.destructive).toEqual(["n1:Numeric->Consolidated"]);
     expect(f.probes).toBe(1);
+    // Both exist, so pass 1 is the rejected create and the name read only.
+    expect(f.perRequestApplied).toEqual(["POST create", "GET names"]);
   });
 
   it("a failure after the first successful batch propagates instead of falling back", async () => {
-    // Envelope 0 = creates, 1 = type probes, 2 = the destructive type PATCHes.
+    // Envelope 0 = the destructive type PATCHes, 1 = Components.
     const f = new StatefulElementBatchModel(SEED, {
-      envelope: 2,
+      envelope: 1,
       applyBefore: 0,
     });
 
@@ -339,6 +364,6 @@ describe("bulkUpsert $batch fallback safety", () => {
       serviceFor(f, true).bulkUpsert("Dim", "Dim", ELEMENTS),
     ).rejects.toThrow(TM1Error);
     // The decisive part: no silent re-drive of the writes down the other path.
-    expect(f.perRequestApplied).toEqual([]);
+    expect(f.perRequestApplied).toEqual(CREATE_ONLY);
   });
 });

@@ -24,7 +24,7 @@ import type { CellService } from "./cell-service.js";
 import { rethrowIfSystemic } from "./fallback.js";
 import { escapeOdataLiteral, hierarchyKey, odataKey } from "./odata-page.js";
 import { escapeMdxName, mdxString } from "../../lib/mdx.js";
-import { tm1NameEquals } from "../../lib/tm1-name.js";
+import { tm1NameEquals, tm1NameKey } from "../../lib/tm1-name.js";
 
 // Max in-flight per-element REST calls within a single bulkUpsert pass. Bounds
 // pressure on TM1's worker pool (mirrors the cap the feeder-audit fan-out uses)
@@ -444,29 +444,20 @@ export class ElementService {
         // element error), and a systemic transport/auth error propagates from
         // BatchService — neither may silently re-drive the writes.
         //
-        // Restarting on the per-request path cannot duplicate or lose work —
-        // but NOT because nothing was committed. TM1's $batch is non-atomic
-        // (verified live), so an envelope that fails mid-way leaves the
-        // sub-requests it already processed in place. What makes the restart
-        // safe is WHICH sub-requests those can be: BatchService raises
-        // BatchUnsupportedError only before the first successful batch on the
-        // connection, and the only pass that can run before that is pass 1a —
-        // create-only. Re-creating an element the failed batch already created
-        // just takes the "already exists" upsert branch, sees the type it was
-        // created with, and patches nothing.
+        // Restarting on the per-request path cannot duplicate or lose work.
+        // BatchService raises BatchUnsupportedError only before the first
+        // successful batch on the connection, and the first envelope here is
+        // always side-effect free: creating does not batch (an atomic Elements
+        // POST, see createMissing), and ensureSupported() settles the verdict
+        // with a read-only probe before the first destructive pass (Type
+        // PATCH, Components). The restart re-creates nothing (every element
+        // now exists), probes the original types and applies the rest itself.
         //
-        // On v11 the destructive passes are unreachable here by construction:
-        // pass 1c (Type PATCH) and pass 2 (Components) only run after pass 1a
-        // returned a valid envelope, which sets supported=true and disables
-        // this fallback. On v12 pass 1a does not batch, so a later pass can be
-        // the first envelope. Refused by status, it applied nothing and the
-        // restart re-probes the original types. Only a 200 look-alike without
-        // a "responses" array after an applied Type PATCH would lose that
-        // typeChange entry. A batch that fails AFTER one has succeeded (flaky gateway
-        // mid-chunk) propagates as a real error instead — which matters,
-        // because replaying an already-applied Type PATCH would re-probe, see
-        // the new type, and report no typeChange for a conversion that did
-        // discard leaf values.
+        // A batch that fails AFTER one has succeeded (flaky gateway mid-chunk)
+        // propagates as a real error instead — which matters, because
+        // replaying an already-applied Type PATCH would re-probe, see the new
+        // type, and report no typeChange for a conversion that did discard
+        // leaf values.
         //
         // tests/unit/batch-fallback-safety.test.ts pins both halves of this.
         if (!(err instanceof BatchUnsupportedError)) throw err;
@@ -476,41 +467,75 @@ export class ElementService {
   }
 
   /**
-   * `$batch` implementation of bulkUpsert: four PASSES regardless of element
-   * count — create-all, read-type-of-the-ones-that-existed,
-   * patch-the-types-that-differ, then the consolidation Components patches.
-   * Each pass is chunked inside BatchService by request count AND serialized
-   * size, so N elements cost roughly 4 * ceil(N/200) calls instead of N —
-   * more when the sub-requests are large enough to hit the byte budget first.
+   * Pass 1: create every element not yet in the hierarchy, in list order, and
+   * return the prior type of each that already existed, by list index (a
+   * repeated name in the list counts as existing, with the type its first
+   * occurrence gets). A POST of an Elements array keeps its order and is
+   * atomic: one bad or existing entry rejects it whole and creates nothing
+   * (measured on 11.8 and 12.5). $batch is no substitute: v12 runs it in any
+   * order. So the whole list goes first, the common case for new elements; on
+   * "already exists" names and types are read once (100,000 elements: 8 MB,
+   * 0.1-0.4 s) and only the missing ones are posted.
    */
-  /** Sequential pass 1a, shaped like a batch result. Systemic errors throw. */
-  private async createInOrder(
+  private async createMissing(
     baseUrl: string,
     elements: ElementCreate[],
-    idOf: (i: number) => string,
-  ): Promise<BatchSubResult[]> {
-    const out: BatchSubResult[] = [];
+  ): Promise<Map<number, string>> {
+    const firstOf = new Map<string, number>();
+    const firsts: number[] = [];
+    const repeats: number[] = [];
     for (const [i, el] of elements.entries()) {
-      try {
-        await this.http.request("POST", baseUrl, {
-          Name: el.name,
-          Type: el.type,
-        });
-        out.push({ id: idOf(i), status: 201, ok: true, body: null });
-      } catch (err) {
-        rethrowIfSystemic(err);
-        const e = err as TM1Error;
-        out.push({
-          id: idOf(i),
-          status: e.httpStatus ?? 0,
-          ok: false,
-          error: e,
-        });
+      const key = tm1NameKey(el.name);
+      if (firstOf.has(key)) repeats.push(i);
+      else {
+        firstOf.set(key, i);
+        firsts.push(i);
       }
     }
-    return out;
+    const post = (idx: number[]) =>
+      this.http.request<unknown>(
+        "POST",
+        baseUrl,
+        idx.map((i) => ({ Name: elements[i]!.name, Type: elements[i]!.type })),
+      );
+    const prior = new Map<string, string>();
+    try {
+      if (firsts.length > 0) await post(firsts);
+    } catch (err) {
+      rethrowIfSystemic(err);
+      if (!isAlreadyExists(err as TM1Error)) throw err;
+      const present = await this.http.request<{
+        value: Array<{ Name: string; Type: number | string }>;
+      }>("GET", `${baseUrl}?$select=Name,Type`);
+      for (const e of present.value)
+        prior.set(tm1NameKey(e.Name), normalizeElementType(e.Type));
+      const missing = firsts.filter(
+        (i) => !prior.has(tm1NameKey(elements[i]!.name)),
+      );
+      // Still "already exists" here means a clash the name list cannot show
+      // (an alias, say): a genuine error, thrown as is.
+      if (missing.length > 0) await post(missing);
+    }
+    const existing = new Map<number, string>();
+    for (const i of firsts) {
+      const from = prior.get(tm1NameKey(elements[i]!.name));
+      if (from !== undefined) existing.set(i, from);
+    }
+    for (const i of repeats) {
+      const key = tm1NameKey(elements[i]!.name);
+      existing.set(i, prior.get(key) ?? elements[firstOf.get(key)!]!.type);
+    }
+    return new Map([...existing].sort(([x], [y]) => x - y));
   }
 
+  /**
+   * `$batch` implementation of bulkUpsert: create-the-missing with their
+   * prior types (one or two atomic POSTs and a read, see createMissing), then
+   * patch-the-types-that-differ and the consolidation Components patches.
+   * Each batched pass is chunked inside BatchService by request count AND
+   * serialized size, so N elements cost roughly 3 * ceil(N/200) calls —
+   * more when the sub-requests are large enough to hit the byte budget first.
+   */
   private async bulkUpsertViaBatch(
     dimensionName: string,
     hierarchyName: string,
@@ -525,72 +550,21 @@ export class ElementService {
     const idOf = (i: number): string => `e${i}`;
     const indexOf = (id: string): number => Number(id.slice(1));
 
-    // Pass 1a — create every element; one result per element, past failures.
-    // The creation order is the element order TM1 keeps (Index, ByInput sort,
-    // its own default member pick). v11 runs a batch in payload order; v12 in
-    // any order and blocks everything after a failure once dependsOn chains
-    // it (measured on 12.5). Batching creates gains v12 nothing (~24 ms each
-    // either way), so v12 creates one at a time.
-    const created =
-      this.http.version === 12
-        ? await this.createInOrder(baseUrl, elements, idOf)
-        : await batch.execute(
-            elements.map((el, i): BatchRequest => ({
-              id: idOf(i),
-              method: "POST",
-              path: baseUrl,
-              body: { Name: el.name, Type: el.type },
-            })),
-          );
+    // Pass 1 — create the missing elements in list order and learn the prior
+    // type of the others (see createMissing).
+    const existing = await this.createMissing(baseUrl, elements);
 
-    // Split the failures: "already exists" is the upsert path, anything else is
-    // a genuine error that must abort the whole op (same contract as the
-    // per-request path). Keep element order so the thrown error is the first
-    // failure in element order, not the first to be noticed.
-    const existing: number[] = [];
-    for (const r of created) {
-      if (r.ok) continue;
-      const i = indexOf(r.id);
-      if (isAlreadyExists(r.error)) existing.push(i);
-      else throw r.error;
-    }
+    // Every pass from here may destroy data (a Type PATCH discards leaf
+    // values). Settle $batch support first, so none of them is ever the
+    // envelope a fallback replays (see bulkUpsert).
+    await batch.ensureSupported();
 
-    // Pass 1b — read the current Type of the elements that already existed, so
-    // a type change can be reported (and skipped when it is a no-op). A failed
-    // probe means "type unreadable" and falls through to the unconditional
-    // PATCH below, matching the per-request path's behaviour on a NOT_FOUND.
-    const probed = await batch.execute(
-      existing.map((i): BatchRequest => ({
-        id: idOf(i),
-        method: "GET",
-        path: `${baseUrl}('${odataKey(elements[i]!.name)}')?$select=Type`,
-      })),
-    );
-    const typeById = new Map<number, string | null>();
-    for (const r of probed) {
-      // A transport/auth outage must NOT collapse into "type unreadable": that
-      // would silently PATCH the type below and discard the element's leaf cell
-      // values on a network blip or an expired session — and report nothing in
-      // typeChanges, because an unreadable prior type yields no entry. Same
-      // guard the per-request path applies to its probe; only a genuine,
-      // non-systemic failure (e.g. NOT_FOUND) may degrade to null.
-      if (!r.ok) rethrowIfSystemic(r.error);
-      const raw = r.ok
-        ? (r.body as { Type?: number | string } | null)?.Type
-        : undefined;
-      typeById.set(
-        indexOf(r.id),
-        raw === undefined || raw === null ? null : normalizeElementType(raw),
-      );
-    }
-
-    // Pass 1c — patch the types that actually differ, plus the unreadable ones.
+    // Pass 1c — patch the types that actually differ.
     const typeChanges: Array<{ name: string; from: string; to: string }> = [];
     const patches: BatchRequest[] = [];
-    for (const i of existing) {
+    for (const [i, from] of existing) {
       const el = elements[i]!;
-      const from = typeById.get(i) ?? null;
-      if (from !== null && from === el.type) continue;
+      if (from === el.type) continue;
       patches.push({
         id: idOf(i),
         method: "PATCH",
@@ -599,8 +573,8 @@ export class ElementService {
       });
       // A Numeric->Consolidated / Numeric->String conversion discards the
       // element's leaf cell values, so report it rather than let it happen
-      // silently. An unreadable prior type yields no entry, as before.
-      if (from !== null) typeChanges.push({ name: el.name, from, to: el.type });
+      // silently.
+      typeChanges.push({ name: el.name, from, to: el.type });
     }
     throwFirstFailure(await batch.execute(patches), indexOf);
 

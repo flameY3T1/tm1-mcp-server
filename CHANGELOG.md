@@ -47,12 +47,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`tm1_bulk_upsert_elements` keeps the list order on v12.** It created elements in one `$batch`,
-  which v11 runs in payload order and v12 in any order (measured on 12.5: 8 leaves and a total came
-  out as `e4 e6 e2 … Total e8`). The order TM1 keeps is the element `Index`, which its own default
-  member and input-order sorting follow. On v12 the creates now go one at a time; a `dependsOn`
-  chain would block every element after one that already exists. That costs about 7 % (400
-  elements: 9.5 s to 10.2 s), because v12 gains nothing from batching them. v11 is unchanged.
+- **`tm1_bulk_upsert_elements` keeps the list order on v12, and creates far faster.** It created
+  elements in one `$batch`, which v11 runs in payload order and v12 in any order (measured on 12.5:
+  8 leaves and a total came out as `e4 e6 e2 … Total e8`). The order TM1 keeps is the element
+  `Index`, which its own default member and input-order sorting follow. Elements are now created
+  with one POST of an `Elements` array, which keeps the order on both versions and is atomic: one
+  refused entry creates nothing, where the batch left the entries before it in place. When some
+  names exist, the names and types are read once and only the missing elements are posted; the
+  per-element type probe is gone. 400 new elements: 10.6 s to 41 ms on v12, 736 ms to 10 ms on
+  v11. Before the first destructive batch (type change, components), `$batch` support is settled
+  with a read-only probe, so a fallback never replays a write.
 - **`tm1_resolve_default_members` no longer calls every default member `defined`, and reports its
   real level.** The tool expected `DefaultMember` to answer 404 when none is maintained. TM1 answers
   with its own pick instead (measured on 11.8 and 12.5), so the tool labelled each hierarchy

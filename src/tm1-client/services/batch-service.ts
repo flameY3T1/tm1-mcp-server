@@ -297,6 +297,19 @@ export class BatchService {
   }
 
   /**
+   * Settle the verdict with a side-effect-free envelope before a caller's
+   * first destructive batch, so that batch can never be the one a fallback
+   * replays. Throws BatchUnsupportedError when the server has no `$batch`;
+   * a no-op once the verdict is in.
+   */
+  async ensureSupported(): Promise<void> {
+    if (this.supported === true) return;
+    await this.execute([
+      { id: BATCH_PROBE_ID, method: "GET", path: BATCH_PROBE_PATH },
+    ]);
+  }
+
+  /**
    * Record a "this server has no usable `$batch`" verdict — but ONLY while no
    * batch has ever succeeded on this connection.
    *
