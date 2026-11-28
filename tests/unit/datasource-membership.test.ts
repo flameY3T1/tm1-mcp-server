@@ -10,6 +10,42 @@ const noSubset = async () => {
 };
 
 describe("buildDatasourceMembership", () => {
+  // A subset datasource on an alternate hierarchy is named `Dim:Hier`
+  // (measured on 11.8); its members belong to the dimension.
+  it("reads a Dim:Hier subset datasource from that hierarchy", async () => {
+    const asked: string[][] = [];
+    const m = await buildDatasourceMembership(
+      {
+        getViewDefinition: noView,
+        getSubset: async (dim: string, hier: string, sub: string) => {
+          asked.push([dim, hier, sub]);
+          return {
+            name: sub,
+            dimensionName: dim,
+            hierarchyName: hier,
+            private: false,
+            expression: undefined,
+            elements: ["altOnly"],
+            alias: undefined,
+          };
+        },
+      },
+      [
+        {
+          name: "P",
+          type: "TM1DimensionSubset",
+          sourceName: "Region:Alt",
+          subset: "S1",
+        },
+      ],
+    );
+    expect(asked[0]).toEqual(["Region", "Alt", "S1"]);
+    expect(m.byElement.get(elementKey("Region", "altOnly"))).toEqual([
+      { process: "P", via: "subset-static" },
+    ]);
+    expect(m.fetchErrors).toEqual([]);
+  });
+
   it("resolves a static subset datasource to exact elements", async () => {
     const m = await buildDatasourceMembership(
       {

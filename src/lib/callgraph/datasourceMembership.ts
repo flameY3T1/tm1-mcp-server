@@ -4,6 +4,7 @@ import { elementKey } from "./referenceIndex.js";
 import { extractMdxMemberRefs } from "./mdxMembers.js";
 import { rethrowIfSystemic } from "../../tm1-client/services/fallback.js";
 import { mapSettledWithConcurrency } from "../concurrency.js";
+import { splitDimensionHierarchy } from "../tm1-name.js";
 
 // Views and subsets fetched at once while preparing the membership pass.
 const PREFETCH_CONCURRENCY = 8;
@@ -133,7 +134,8 @@ export async function buildDatasourceMembership(
         }
       }
     } else if (ds.type === "TM1DimensionSubset" && ds.subset && ds.sourceName) {
-      await getSubset(ds.sourceName, ds.sourceName, ds.subset);
+      const { dimension, hierarchy } = splitDimensionHierarchy(ds.sourceName);
+      await getSubset(dimension, hierarchy, ds.subset);
     }
   });
 
@@ -229,8 +231,9 @@ export async function buildDatasourceMembership(
         ds.subset &&
         ds.sourceName
       ) {
-        const dim = ds.sourceName; // dataSourceNameForServer — the dimension (verify live, Task 4)
-        const sub = await getSubset(dim, dim, ds.subset);
+        // dataSourceNameForServer: `Dim` or `Dim:Hier` (measured on 11.8).
+        const { dimension, hierarchy } = splitDimensionHierarchy(ds.sourceName);
+        const sub = await getSubset(dimension, hierarchy, ds.subset);
         applySubset(ds.name, sub);
       }
     } catch (e) {

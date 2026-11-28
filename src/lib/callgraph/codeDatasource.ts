@@ -5,7 +5,7 @@
 // them. Pure: no I/O.
 
 import { TI_DATASOURCE_TYPES } from "../pro-parser.js";
-import { tm1NameEquals } from "../tm1-name.js";
+import { splitDimensionHierarchy, tm1NameEquals } from "../tm1-name.js";
 import type { DataSourceEntry } from "./dataFlow.js";
 import { neutralizeLine } from "./tokens.js";
 import { ASSIGN_RE, buildProcessEnv } from "./variableEnv.js";
@@ -95,7 +95,10 @@ function concernsTrace(ds: DataSourceEntry, scope: TraceScope): boolean {
   if (ds.type === "TM1DimensionSubset")
     return (
       scope.dimension !== undefined &&
-      openOr(ds.sourceName?.split(":")[0], scope.dimension)
+      openOr(
+        ds.sourceName && splitDimensionHierarchy(ds.sourceName).dimension,
+        scope.dimension,
+      )
     );
   return false;
 }

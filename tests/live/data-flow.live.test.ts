@@ -21,6 +21,7 @@ const P_LIT = `${SANDBOX}_DF_LIT`;
 const P_PARAM = `${SANDBOX}_DF_PARAM`;
 const P_OTHER = `${SANDBOX}_DF_OTHER`;
 const P_SUB = `${SANDBOX}_DF_SUB`;
+const P_ALT = `${SANDBOX}_DF_ALT`;
 const P_GONE = `${SANDBOX}_DF_GONE`;
 
 describe.skipIf(!LIVE_ENABLED)(
@@ -54,6 +55,30 @@ describe.skipIf(!LIVE_ENABLED)(
           cubeName: cube,
           dimensions: [DIM, DIM2, DIM3],
         });
+      // A subset datasource on an alternate hierarchy is named `Dim:Alt`.
+      await h.ok("tm1_create_hierarchy", {
+        dimensionName: DIM,
+        hierarchyName: "Alt",
+      });
+      await h.ok("tm1_bulk_upsert_elements", {
+        dimensionName: DIM,
+        hierarchyName: "Alt",
+        elements: [{ name: "altOnly", type: "Numeric" }],
+      });
+      await h.ok("tm1_create_subset", {
+        dimensionName: DIM,
+        hierarchyName: "Alt",
+        subsetName: "S1",
+        elements: ["altOnly"],
+      });
+      await h.ok("tm1_upsert_process", {
+        processName: P_ALT,
+        dataSource: {
+          type: "TM1DimensionSubset",
+          dataSourceNameForServer: `${DIM}:Alt`,
+          subset: "S1",
+        },
+      });
       await h.ok("tm1_create_native_view", {
         cubeName: SRC,
         viewName: VIEW,
@@ -171,6 +196,20 @@ describe.skipIf(!LIVE_ENABLED)(
           object: `view ${SRC}/${VIEW}_MISSING`,
         }),
       );
+    });
+
+    it("element tracing reads a subset datasource on an alternate hierarchy", async () => {
+      const r = await h.ok("tm1_trace_data_flow", {
+        cubeName: SRC,
+        dimension: DIM,
+        element: "altOnly",
+      });
+      expect(r.json.element.processes).toContainEqual({
+        process: P_ALT,
+        funcNames: [],
+        access: ["source"],
+        via: ["subset-static"],
+      });
     });
   },
 );

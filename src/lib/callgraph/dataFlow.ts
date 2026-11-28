@@ -9,6 +9,7 @@
 
 import { elementKey, type ReferenceIndex } from "./referenceIndex.js";
 import { classifyAccess } from "./callGraph.js";
+import { splitDimensionHierarchy, tm1NameEquals } from "../tm1-name.js";
 import type { SubsetUsage } from "./subsetUsage.js";
 import type {
   DatasourceMembership,
@@ -204,7 +205,11 @@ function classifyElementAccess(
     if (
       ds?.type === "TM1DimensionSubset" &&
       ds.subset?.toLowerCase() === subLc &&
-      ds.sourceName?.toLowerCase() === tracedDimension.toLowerCase()
+      ds.sourceName !== undefined &&
+      tm1NameEquals(
+        splitDimensionHierarchy(ds.sourceName).dimension,
+        tracedDimension,
+      )
     )
       kinds.add("source");
     if (u) {

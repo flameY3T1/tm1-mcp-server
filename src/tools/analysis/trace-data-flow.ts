@@ -7,7 +7,7 @@ import {
   type DatasourceMembership,
 } from "../../lib/callgraph/datasourceMembership.js";
 import { membersFromAxis } from "../../lib/callgraph/mdxMembers.js";
-import { tm1NameKey } from "../../lib/tm1-name.js";
+import { splitDimensionHierarchy, tm1NameKey } from "../../lib/tm1-name.js";
 import { escapeMdxName } from "../../lib/mdx.js";
 import { DataFlowResultSchema } from "../schemas/items.js";
 import { READ_ONLY } from "../annotations.js";
@@ -146,7 +146,9 @@ export const registerTraceDataFlow = defineTool({
         ds.type === "TM1CubeView"
           ? cubeHasDim.get(tm1NameKey(ds.sourceName ?? "")) !== false
           : ds.type === "TM1DimensionSubset"
-            ? tm1NameKey(ds.sourceName ?? "") === dimKey
+            ? tm1NameKey(
+                splitDimensionHierarchy(ds.sourceName ?? "").dimension,
+              ) === dimKey
             : true,
       );
       datasourceMembership = await buildDatasourceMembership(
