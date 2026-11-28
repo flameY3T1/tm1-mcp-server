@@ -60,6 +60,9 @@ function decodeVariable(v: RawProcessVariable): ProcessVariable {
   };
 }
 
+// Leaves out control objects (`}` prefix) on the server side.
+const NOT_CONTROL = "&$filter=not startswith(Name,'}')";
+
 const processUrl = (name: string): string =>
   `/api/v1/Processes('${odataKey(name)}')`;
 
@@ -684,7 +687,7 @@ export class ProcessService {
       parameterDefaults: Map<string, string>;
     }>
   > {
-    const filter = includeControl ? "" : "&$filter=not startswith(Name,'}')";
+    const filter = includeControl ? "" : NOT_CONTROL;
     const body = await this.fetchCallgraphBody(filter);
     return (body.value ?? [])
       .map((p) => {
@@ -757,7 +760,7 @@ export class ProcessService {
         total: number | undefined;
       }
   > {
-    const filter = includeControl ? "" : "&$filter=not startswith(Name,'}')";
+    const filter = includeControl ? "" : NOT_CONTROL;
     const cap =
       top !== undefined ? `&$orderby=Name&$top=${top}&$count=true` : "";
     const procedures = tabs
@@ -964,7 +967,7 @@ export class ProcessService {
       subset?: string;
     }>
   > {
-    const filter = includeControl ? "" : "&$filter=not startswith(Name,'}')";
+    const filter = includeControl ? "" : NOT_CONTROL;
     const path =
       "/api/v1/Processes?$select=Name,DataSource/Type,DataSource/dataSourceNameForServer,DataSource/view,DataSource/subset" +
       filter;
@@ -1087,7 +1090,7 @@ export class ProcessService {
   async getAllVariables(
     includeControl = false,
   ): Promise<Map<string, ProcessVariable[]>> {
-    const filter = includeControl ? "" : "&$filter=not startswith(Name,'}')";
+    const filter = includeControl ? "" : NOT_CONTROL;
     const path = `/api/v1/Processes?$select=Name,Variables${filter}`;
     const response = await this.http.request<{
       value: Array<{
