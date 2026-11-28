@@ -626,4 +626,36 @@ describe.skipIf(!LIVE_ENABLED)("live: default member resolution", () => {
       }
     },
   );
+
+  // v12 runs $batch sub-requests in any order; the element order TM1 keeps
+  // (Index) is what its default member pick and ByInput sorting follow.
+  it("bulk_upsert_elements keeps the list order as TM1's Index order", async () => {
+    const D3 = `${SANDBOX}_DIM_DM3`;
+    const names = Array.from(
+      { length: 12 },
+      (_, i) => `o${String(i).padStart(2, "0")}`,
+    );
+    await h.call("tm1_delete_dimension", { dimensionName: D3, confirm: D3 });
+    await h.ok("tm1_create_dimension", { dimensionName: D3 });
+    try {
+      await h.ok("tm1_bulk_upsert_elements", {
+        dimensionName: D3,
+        elements: [
+          ...names.map((name) => ({ name, type: "Numeric" })),
+          {
+            name: "Total",
+            type: "Consolidated",
+            components: [{ name: "o00" }],
+          },
+        ],
+      });
+      const r = await raw().request<{ value: Array<{ Name: string }> }>(
+        "GET",
+        `/api/v1/Dimensions('${D3}')/Hierarchies('${D3}')/Elements?$select=Name&$orderby=Index`,
+      );
+      expect(r.value.map((e) => e.Name)).toEqual([...names, "Total"]);
+    } finally {
+      await h.call("tm1_delete_dimension", { dimensionName: D3, confirm: D3 });
+    }
+  });
 });

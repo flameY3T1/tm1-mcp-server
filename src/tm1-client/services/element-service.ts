@@ -455,10 +455,14 @@ export class ElementService {
         // just takes the "already exists" upsert branch, sees the type it was
         // created with, and patches nothing.
         //
-        // The destructive passes are unreachable here by construction: pass 1c
-        // (Type PATCH) and pass 2 (Components) only run after pass 1a returned
-        // a valid envelope, which sets supported=true and disables this
-        // fallback. A batch that fails AFTER one has succeeded (flaky gateway
+        // On v11 the destructive passes are unreachable here by construction:
+        // pass 1c (Type PATCH) and pass 2 (Components) only run after pass 1a
+        // returned a valid envelope, which sets supported=true and disables
+        // this fallback. On v12 pass 1a does not batch, so a later pass can be
+        // the first envelope. Refused by status, it applied nothing and the
+        // restart re-probes the original types. Only a 200 look-alike without
+        // a "responses" array after an applied Type PATCH would lose that
+        // typeChange entry. A batch that fails AFTER one has succeeded (flaky gateway
         // mid-chunk) propagates as a real error instead — which matters,
         // because replaying an already-applied Type PATCH would re-probe, see
         // the new type, and report no typeChange for a conversion that did
@@ -479,6 +483,34 @@ export class ElementService {
    * size, so N elements cost roughly 4 * ceil(N/200) calls instead of N —
    * more when the sub-requests are large enough to hit the byte budget first.
    */
+  /** Sequential pass 1a, shaped like a batch result. Systemic errors throw. */
+  private async createInOrder(
+    baseUrl: string,
+    elements: ElementCreate[],
+    idOf: (i: number) => string,
+  ): Promise<BatchSubResult[]> {
+    const out: BatchSubResult[] = [];
+    for (const [i, el] of elements.entries()) {
+      try {
+        await this.http.request("POST", baseUrl, {
+          Name: el.name,
+          Type: el.type,
+        });
+        out.push({ id: idOf(i), status: 201, ok: true, body: null });
+      } catch (err) {
+        rethrowIfSystemic(err);
+        const e = err as TM1Error;
+        out.push({
+          id: idOf(i),
+          status: e.httpStatus ?? 0,
+          ok: false,
+          error: e,
+        });
+      }
+    }
+    return out;
+  }
+
   private async bulkUpsertViaBatch(
     dimensionName: string,
     hierarchyName: string,
@@ -493,16 +525,23 @@ export class ElementService {
     const idOf = (i: number): string => `e${i}`;
     const indexOf = (id: string): number => Number(id.slice(1));
 
-    // Pass 1a — create every element. TM1 runs the batch in payload order and
-    // continues past failures, so one response comes back per element.
-    const created = await batch.execute(
-      elements.map((el, i): BatchRequest => ({
-        id: idOf(i),
-        method: "POST",
-        path: baseUrl,
-        body: { Name: el.name, Type: el.type },
-      })),
-    );
+    // Pass 1a — create every element; one result per element, past failures.
+    // The creation order is the element order TM1 keeps (Index, ByInput sort,
+    // its own default member pick). v11 runs a batch in payload order; v12 in
+    // any order and blocks everything after a failure once dependsOn chains
+    // it (measured on 12.5). Batching creates gains v12 nothing (~24 ms each
+    // either way), so v12 creates one at a time.
+    const created =
+      this.http.version === 12
+        ? await this.createInOrder(baseUrl, elements, idOf)
+        : await batch.execute(
+            elements.map((el, i): BatchRequest => ({
+              id: idOf(i),
+              method: "POST",
+              path: baseUrl,
+              body: { Name: el.name, Type: el.type },
+            })),
+          );
 
     // Split the failures: "already exists" is the upsert path, anything else is
     // a genuine error that must abort the whole op (same contract as the

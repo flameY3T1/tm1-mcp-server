@@ -23,6 +23,10 @@ interface FakeOpts {
   onSub?: (r: SubRequest) => SubResponse | undefined;
   /** Fail the whole envelope. */
   throwOnBatch?: Error;
+  /** Server major version (default 11). */
+  version?: 11 | 12;
+  /** Per-request outcome; a thrown error is the server's answer. */
+  onRequest?: (method: string, path: string, body: unknown) => void;
 }
 
 function makeService(opts: FakeOpts = {}): {
@@ -45,8 +49,10 @@ function makeService(opts: FakeOpts = {}): {
         } as T;
       }
       perRequest.push({ method, path });
+      opts.onRequest?.(method, path, body);
       return undefined as T;
     },
+    version: opts.version ?? 11,
   } as unknown as TM1HttpClient);
   const cells = {} as unknown as CellService;
   const batch = new BatchService(http);
@@ -69,6 +75,61 @@ const isComponentsPatch = (r: SubRequest): boolean =>
   !!(r.body as { Components?: unknown } | undefined)?.Components;
 
 describe("ElementService.bulkUpsert — $batch path", () => {
+  // v12 runs batch sub-requests in any order (measured on 12.5), and the
+  // creation order is the element order TM1 keeps.
+  it("v12: creates one at a time in list order, then batches the rest", async () => {
+    const { svc, batches, perRequest } = makeService({
+      version: 12,
+      onRequest: (method, _path, body) => {
+        if (method === "POST" && (body as { Name: string }).Name === "L2")
+          throw new TM1Error({
+            code: TM1ErrorCode.TM1_ERROR,
+            message: 'An element with name "L2" already exists.',
+            httpStatus: 400,
+          });
+      },
+      onSub: (r) =>
+        r.method === "GET"
+          ? { id: r.id, status: 200, body: { Type: "Numeric" } }
+          : undefined,
+    });
+    const elements: ElementCreate[] = [
+      { name: "L1", type: "Numeric" },
+      { name: "L2", type: "Numeric" },
+      {
+        name: "C1",
+        type: "Consolidated",
+        components: [{ name: "L1", weight: 1 }],
+      },
+    ];
+
+    const res = await svc.bulkUpsert("Dim", "Dim", elements);
+
+    expect(perRequest.map((r) => r.method)).toEqual(["POST", "POST", "POST"]);
+    expect(batches.flat().some((r) => r.method === "POST")).toBe(false);
+    // The element that existed still takes the upsert path.
+    expect(batches.flat().filter((r) => r.method === "GET")).toHaveLength(1);
+    expect(batches.flat().some(isComponentsPatch)).toBe(true);
+    expect(res.typeChanges).toEqual([]);
+  });
+
+  it("v12: a create that fails for another reason aborts before any batch", async () => {
+    const { svc, batches } = makeService({
+      version: 12,
+      onRequest: () => {
+        throw new TM1Error({
+          code: TM1ErrorCode.TM1_ERROR,
+          message: "ObjectNameInvalid",
+          httpStatus: 400,
+        });
+      },
+    });
+    await expect(
+      svc.bulkUpsert("Dim", "Dim", [{ name: "bad}", type: "Numeric" }]),
+    ).rejects.toThrow("ObjectNameInvalid");
+    expect(batches).toHaveLength(0);
+  });
+
   it("creates every element in ONE batch instead of one call each", async () => {
     const { svc, batches, perRequest } = makeService();
     const elements: ElementCreate[] = Array.from({ length: 50 }, (_, i) => ({
