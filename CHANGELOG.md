@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed process counts as the same process, as TM1 does, and a mode error keeps the process name
   in its result. Checked live on 11.8 and 12.5: every process on both test servers and 90 Bedrock
   files read back unchanged after create and update.
+- **Requests that v12 throttles are sent again.** v12 answers a burst of requests with HTTP 429
+  (about 120 at once on the test server; v11 never does), without `Retry-After`, and does not apply
+  the refused request: of 300 parallel creates, exactly the ones answered 201 existed afterwards.
+  Every tool surfaced this as a generic error, so a large export or bundle broke off part way. The
+  transport now waits and retries up to five times (250 ms doubling, about 8 s, any method), and
+  names the cause if it still fails. 400 parallel reads on v12 now all succeed; before, 282 failed.
 - **Two variables on one position are rejected.** TM1 stores them without complaint and both then
   read the same column, so the column meant for the second is lost silently (measured on 11.8 and
   12.5). `tm1_upsert_process`, `tm1_check_process_code` and `tm1_import_process_from_git` now refuse

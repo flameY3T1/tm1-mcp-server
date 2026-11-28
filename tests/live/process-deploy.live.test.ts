@@ -54,19 +54,12 @@ describe.skipIf(!LIVE_ENABLED)("live: process deploy (file = truth)", () => {
   };
 
   const exportTo = async (processName: string, file: string) => {
-    // v12 answers a burst of a few hundred requests with 429 (measured
-    // 2026-11-28); back off instead of failing the comparison.
-    for (let attempt = 0; ; attempt++) {
-      const r = await h.call("tm1_export_process_to_pro", {
-        processName,
-        writeToFile: file,
-      });
-      if (!r.isError) break;
-      if (attempt >= 5 || !r.text?.includes("HTTP 429")) {
-        throw new Error(`export of ${processName} failed: ${r.text ?? ""}`);
-      }
-      await new Promise((res) => setTimeout(res, 2000 * (attempt + 1)));
-    }
+    // No backoff here on purpose: v12 throttles this loop with 429, and the
+    // transport has to absorb that itself.
+    await h.ok("tm1_export_process_to_pro", {
+      processName,
+      writeToFile: file,
+    });
     return fs.readFile(file, "utf8");
   };
 

@@ -15,6 +15,10 @@ import { maskSecretValues } from "../lib/mask-secrets.js";
 
 const MAX_NETWORK_RETRIES = 3;
 const BACKOFF_BASE_MS = 1000;
+// v12 is free again within milliseconds of a 429, so short waits suffice:
+// 250 ms doubling, five times, about 8 s in all.
+const MAX_THROTTLE_RETRIES = 5;
+const THROTTLE_BASE_MS = 250;
 const USER_AGENT = `${NAME}/${VERSION}`;
 // Polling an asynchronous request: first look after 10 ms, then doubling up to
 // one a second. A fast query costs one or two extra round trips, a slow one
@@ -297,20 +301,47 @@ export class TM1HttpClient {
 
       try {
         const cookie = await this.sessionManager.ensureSession();
-        // 401 is decided on the status alone; every other body is read here,
-        // while the request's deadline and cancel signal still apply.
-        const read = async (r: Response): Promise<{ value: T } | undefined> =>
-          r.status === 401 ? undefined : { value: await readBody(r) };
-        const first = await this.executeRequest(
-          url,
-          method,
-          cookie,
-          body,
-          opts?.timeoutMs,
-          opts?.signal,
-          read,
-          extraHeaders,
-        );
+        // 401 and 429 are decided on the status alone; every other body is
+        // read here, while the request's deadline and cancel signal still apply.
+        let throttled = 0;
+        const read = async (
+          r: Response,
+        ): Promise<{ value: T } | { throttle: number } | undefined> => {
+          if (r.status === 401) return undefined;
+          if (r.status === 429 && throttled < MAX_THROTTLE_RETRIES) {
+            await r.body?.cancel();
+            return { throttle: retryAfterMs(r.headers.get("retry-after")) };
+          }
+          return { value: await readBody(r) };
+        };
+        // v12 answers bursts with 429 and does not apply the request (measured
+        // 2026-11-28, writes included), so any method may be sent again.
+        const send = async (c: string): Promise<{ value: T } | undefined> => {
+          for (;;) {
+            const res = await this.executeRequest(
+              url,
+              method,
+              c,
+              body,
+              opts?.timeoutMs,
+              opts?.signal,
+              read,
+              extraHeaders,
+            );
+            if (res === undefined || "value" in res) return res;
+            const delayMs =
+              res.throttle ||
+              THROTTLE_BASE_MS * 2 ** throttled +
+                Math.random() * THROTTLE_BASE_MS;
+            throttled++;
+            this.logger.warn(
+              { attempt: throttled, delayMs, endpoint: path },
+              "TM1 throttled the request (HTTP 429), retrying",
+            );
+            await sleep(delayMs);
+          }
+        };
+        const first = await send(cookie);
 
         if (first === undefined) {
           this.logger.warn(
@@ -321,16 +352,7 @@ export class TM1HttpClient {
           // already rotated the session short-circuits to the fresh cookie
           // instead of forcing another logout+login (staggered-401 churn).
           const newCookie = await this.sessionManager.authenticate(cookie);
-          const retried = await this.executeRequest(
-            url,
-            method,
-            newCookie,
-            body,
-            opts?.timeoutMs,
-            opts?.signal,
-            read,
-            extraHeaders,
-          );
+          const retried = await send(newCookie);
 
           if (retried === undefined) {
             throw new TM1Error({
@@ -822,6 +844,15 @@ export function classifyHttpError(
           endpoint,
           details,
         });
+      case 429:
+        return new TM1Error({
+          code: TM1ErrorCode.TM1_ERROR,
+          message: details ?? "TM1 throttled the request (HTTP 429)",
+          httpStatus: status,
+          endpoint,
+          details,
+          hint: `TM1 limits how many requests it takes at once and refused this one after ${MAX_THROTTLE_RETRIES} retries; the refused request was not applied. Make fewer calls in parallel, or retry shortly.`,
+        });
       default:
         return new TM1Error({
           code: TM1ErrorCode.TM1_ERROR,
@@ -994,6 +1025,15 @@ function rawReader<T>(onOk: (r: Response) => Promise<T>) {
 
 function isTimeoutError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "TimeoutError";
+}
+
+// shortcut: only the delay-seconds form of Retry-After; v12 sends no header
+// at all. Add the HTTP-date form if a server is seen to use it. 0 = none.
+function retryAfterMs(header: string | null): number {
+  const s = Number(header);
+  return header !== null && Number.isFinite(s) && s >= 0
+    ? Math.min(s * 1000, 10_000)
+    : 0;
 }
 
 function sleep(ms: number): Promise<void> {
