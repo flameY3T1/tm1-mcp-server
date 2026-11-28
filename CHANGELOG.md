@@ -66,12 +66,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `datasourceSetInCode`. A value from a parameter or a computed expression is listed in the new
   `unresolvedDatasources`, with process, variable and every variant it is assigned, rather than
   guessed from a default. Only entries that can concern the trace are listed: a view whose cube is
-  open or is the traced cube, and for an element trace a subset whose dimension is open or traced. View and subset datasources that could not be read are now named in
+  open or is the traced cube, and for an element trace a subset whose dimension is open or traced.
+  View and subset datasources that could not be read are now named in
   `element.datasourceFetchErrors` instead of only counted.
 - **`tm1_trace_data_flow` reads subset datasources on an alternate hierarchy.** TM1 names such a
-  source `Dim:Hier`. Element tracing compared that whole name with the traced dimension and skipped
-  the subset, so a process reading an element through it was missing from the result, with no
-  error. The name is now split before the comparison and before the subset is read.
+  source `Dim:Hier`. Element tracing used that whole name as dimension and hierarchy, so the subset
+  could not be read and a process reading an element through it was missing from the result. The
+  name is now split before it is compared and before the subset is read.
 - **`tm1_bulk_upsert_elements` checks the components before it writes anything.** TM1 refuses a
   component that does not exist, a String component and an element in its own subtree only in the
   components step, after the consolidations ahead of it were already rebuilt (measured on 11.8 and
