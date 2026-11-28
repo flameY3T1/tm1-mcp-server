@@ -14,6 +14,7 @@ import { contractCheckedHttp } from "../helpers/contract-http.js";
 import { ElementService } from "../../src/tm1-client/services/element-service.js";
 import type { TM1HttpClient } from "../../src/tm1-client/http.js";
 import type { CellService } from "../../src/tm1-client/services/cell-service.js";
+import type { BatchService } from "../../src/tm1-client/services/batch-service.js";
 
 function makeService() {
   const calls: Array<{ method: string; path: string; body?: unknown }> = [];
@@ -23,7 +24,11 @@ function makeService() {
       return undefined;
     }),
   } as unknown as TM1HttpClient);
-  const svc = new ElementService(http, undefined as unknown as CellService);
+  const svc = new ElementService(
+    http,
+    undefined as unknown as CellService,
+    undefined as unknown as BatchService,
+  );
   return { svc, calls };
 }
 

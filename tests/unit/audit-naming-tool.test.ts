@@ -16,7 +16,11 @@ function elementServiceFrom(
   // never reaches. Leaving it unset keeps the runtime identical to what this
   // test always did and makes the test blow up loudly if that path changes.
   const cells = undefined as unknown as Ctor[1];
-  return new ElementService({ request } as unknown as Ctor[0], cells);
+  return new ElementService(
+    { request } as unknown as Ctor[0],
+    cells,
+    undefined as unknown as Ctor[2],
+  );
 }
 
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;

@@ -72,6 +72,7 @@ function makeClient(
   const elements = new ElementService(
     { request } as unknown as Ctor[0],
     undefined as unknown as Ctor[1],
+    undefined as unknown as Ctor[2],
   );
   const writeCells = vi.fn(async () => undefined);
   return {

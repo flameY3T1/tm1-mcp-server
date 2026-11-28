@@ -76,9 +76,7 @@ export class TM1Client {
     // ElementService depends on CellService and BatchService — both MUST be
     // constructed above. Enforced at runtime so a future reorder fails loudly
     // instead of injecting `undefined` (TS types the fields as defined, so the
-    // compiler won't catch a move). `batch` is asserted too even though the
-    // constructor parameter is optional: an undefined batch degrades bulkUpsert
-    // silently back to N round-trips, with no error and no failing test.
+    // compiler won't catch a move).
     if (!this.cells) {
       throw new Error(
         "TM1Client init order: CellService must be constructed before ElementService",

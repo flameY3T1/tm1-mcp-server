@@ -1,17 +1,7 @@
 // Live validation for the 2026-08-09 performance/robustness fixes (P5, P8,
-// P10) and the $batch counter-probe. The unit suites prove the logic against
-// mocks; these prove the same paths behave against a real TM1 server.
-//
-// The counter-probe in particular CANNOT be reached through the tool layer: it
-// only fires on an HTTP 400 from the FIRST $batch envelope on a connection, so
-// it needs direct BatchService access and must run before any successful batch.
-// That is why the probe block is first in this file, and why the file is meant
-// to be run on its own:
-//
-//   npx vitest run --config vitest.live.config.ts tests/live/perf-fixes.live.test.ts
-//
-// Run inside the whole live suite it still passes, but the probe assertions
-// self-skip because another file will have marked the connection supported.
+// P10) and for BatchService against a real envelope. The unit suites prove the
+// logic against mocks; these prove the same paths behave against a real TM1
+// server.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   getHarness,
@@ -19,7 +9,7 @@ import {
   SANDBOX,
   type LiveHarness,
 } from "./harness.js";
-import { BatchUnsupportedError } from "../../src/tm1-client/services/batch-service.js";
+import { TM1Error } from "../../src/types.js";
 
 const PROBE_DIM = `${SANDBOX}_P8_DIM`;
 
@@ -36,55 +26,22 @@ describe.skipIf(!LIVE_ENABLED)("live: perf fixes 2026-08-09", () => {
     });
   });
 
-  // ---- $batch counter-probe: must run FIRST (needs an undecided tri-state) --
-  describe("$batch counter-probe on an ambiguous 400", () => {
-    it("does not mistake a payload-400 for a missing endpoint", async () => {
-      if (h.client.batch.isKnownUnsupported) {
-        console.log(
-          "[probe] connection already marked unsupported — nothing to prove",
-        );
-        return;
-      }
-
-      // Duplicate correlation ids. The envelope is well-formed JSON but invalid
-      // per the OData batch spec, so a server that HAS $batch rejects the whole
-      // envelope with 400 — exactly the shape that used to be misread as
-      // "this server has no $batch".
-      let thrown: unknown;
-      try {
-        await h.client.batch.execute([
+  // ---- $batch: a refused envelope is an error, and the next one still works --
+  describe("$batch envelopes", () => {
+    it("surfaces a refused envelope as a TM1Error and serves the next one", async () => {
+      // Duplicate correlation ids: v12 refuses the envelope with 400, v11
+      // tolerates them. Either way the connection keeps serving batches.
+      const dup = await h.client.batch
+        .execute([
           { id: "dup", method: "GET", path: "/api/v1/Configuration" },
           { id: "dup", method: "GET", path: "/api/v1/Configuration" },
-        ]);
-      } catch (err) {
-        thrown = err;
-      }
-
-      if (thrown === undefined) {
-        // Server tolerated duplicate ids. Then this server cannot produce the
-        // ambiguous case at all — report it rather than assert a false pass.
-        console.log(
-          "[probe] server accepted duplicate sub-request ids; no envelope-level 400 available here",
+        ])
+        .then(
+          () => "accepted",
+          (err: unknown) => err,
         );
-        expect(h.client.batch.isKnownUnsupported).toBe(false);
-        return;
-      }
+      if (dup !== "accepted") expect(dup).toBeInstanceOf(TM1Error);
 
-      console.log(
-        `[probe] envelope rejected with: ${(thrown as Error).name}: ${(thrown as Error).message}`,
-      );
-
-      // The point of the fix: whatever went wrong, it must not have been
-      // recorded as "no $batch on this server".
-      expect(thrown).not.toBeInstanceOf(BatchUnsupportedError);
-      expect(h.client.batch.isKnownUnsupported).toBe(false);
-    });
-
-    it("still serves a well-formed batch after the rejected one", async () => {
-      if (h.client.batch.isKnownUnsupported) {
-        console.log("[probe] connection unsupported — skipping");
-        return;
-      }
       const results = await h.client.batch.execute([
         {
           id: "r1",
@@ -94,11 +51,6 @@ describe.skipIf(!LIVE_ENABLED)("live: perf fixes 2026-08-09", () => {
       ]);
       expect(results).toHaveLength(1);
       expect(results[0].id).toBe("r1");
-      console.log(
-        `[probe] probe-path sub-status: ${results[0].status}, ok=${results[0].ok}`,
-      );
-      // The probe judges the ENVELOPE, not this status — a locked-down account
-      // may legitimately be refused the read. Both outcomes prove $batch works.
       expect(typeof results[0].status).toBe("number");
     });
   });

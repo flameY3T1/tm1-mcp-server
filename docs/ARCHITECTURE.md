@@ -108,19 +108,11 @@ The 14 services wired into `TM1Client`: `batch`, `cubes`, `dimensions`,
 round-trip. Its sub-requests are **not** atomic (TM1 rejects `atomicityGroup`
 outright) and continue-on-error is the server default, so it reports each
 sub-request's outcome separately rather than collapsing them — callers keep
-their partial-success semantics. A server without `$batch` raises
-`BatchUnsupportedError`, which the caller catches to fall back to its
-per-request path; systemic transport/auth failures deliberately propagate
-instead, so a network blip never silently re-drives writes. That verdict is
-reached **only before the first successful batch on the connection** — after
-that nothing may be called "unsupported", because the caller's fallback would
-replay sub-requests that are already committed.
-
-Note what that bounds. Because `$batch` is non-atomic, a failed envelope can
-leave sub-requests committed even on the very first call, so the rule does not
-mean "nothing was written" — it means the replay is confined to the caller's
-FIRST pass. Callers must therefore keep that first pass replay-safe;
-`ElementService.bulkUpsert` does, because its first pass is create-only.
+their partial-success semantics. There is no fallback for a server without
+`$batch`: both supported versions have it (measured on 11.8 and 12.5), so a
+refused envelope surfaces as the TM1 error it is. v12 runs the sub-requests of
+one envelope in any order, so nothing order-sensitive goes through it:
+`ElementService.bulkUpsert` creates with one atomic Elements POST instead.
 
 ### Authoring a new service
 
@@ -152,11 +144,10 @@ Key conventions:
 
 **The one kind of state a service may hold** is a verdict about what _this_
 connection supports, cached so it is probed once rather than once per call.
-`BatchService.supported` (does this server have a usable `/$batch`?) and
-`ProcessService.callgraphShape` (which OData query shape does it answer?) both
-use the same tri-state `T | null`, where `null` means "not probed yet". Both
-also drop the verdict when a call that relied on it fails, so a genuinely
-changed server is re-probed instead of being pinned to a stale answer.
+`ProcessService.callgraphShape` (which OData query shape does it answer?) uses
+a tri-state `T | null`, where `null` means "not probed yet". It drops the
+verdict when a call that relied on it fails, so a genuinely changed server is
+re-probed instead of being pinned to a stale answer.
 
 ### Wiring a service into TM1Client
 

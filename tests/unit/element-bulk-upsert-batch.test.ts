@@ -1,11 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { contractCheckedHttp } from "../helpers/contract-http.js";
 import { ElementService } from "../../src/tm1-client/services/element-service.js";
-import {
-  BATCH_PROBE_ID,
-  BatchService,
-  BatchUnsupportedError,
-} from "../../src/tm1-client/services/batch-service.js";
+import { BatchService } from "../../src/tm1-client/services/batch-service.js";
 import type { TM1HttpClient } from "../../src/tm1-client/http.js";
 import type { CellService } from "../../src/tm1-client/services/cell-service.js";
 import type { ElementCreate } from "../../src/types.js";
@@ -13,9 +9,8 @@ import { TM1Error, TM1ErrorCode } from "../../src/types.js";
 
 // bulkUpsert creates with one atomic Elements POST (order kept, nothing
 // created when one entry is refused; measured on 11.8 and 12.5) and batches
-// the later passes. These pin that path against the SAME contract the
-// per-request path has (element-bulk-upsert.test.ts): pass barrier,
-// typeChanges in element order, throw-on-any-hard-failure — plus the fallback.
+// the later passes. These pin its contract: pass barrier, typeChanges in
+// element order, throw on the first hard failure.
 
 type SubRequest = { id: string; method: string; url: string; body?: unknown };
 type SubResponse = { id: string; status: number; body?: unknown };
@@ -54,10 +49,6 @@ function makeService(opts: FakeOpts = {}): {
       if (path === "/api/v1/$batch") {
         if (opts.throwOnBatch) throw opts.throwOnBatch;
         const requests = (body as { requests: SubRequest[] }).requests;
-        if (requests.length === 1 && requests[0].id === BATCH_PROBE_ID)
-          return {
-            responses: [{ id: BATCH_PROBE_ID, status: 200, body: {} }],
-          } as T;
         batches.push(requests);
         return {
           responses: requests.map(
@@ -298,106 +289,25 @@ describe("ElementService.bulkUpsert — create and $batch path", () => {
   });
 });
 
-describe("ElementService.bulkUpsert — fallback to the per-request path", () => {
-  it("falls back when the server has no $batch endpoint", async () => {
-    const { svc, perRequest, posts } = makeService({
-      throwOnBatch: new TM1Error({
-        code: TM1ErrorCode.NOT_FOUND,
-        message: "no $batch here",
-        httpStatus: 404,
-      }),
+describe("ElementService.bulkUpsert — no $batch", () => {
+  it("surfaces a refused envelope instead of re-driving the writes", async () => {
+    const refused = new TM1Error({
+      code: TM1ErrorCode.NOT_FOUND,
+      message: "no $batch here",
+      httpStatus: 404,
     });
-
-    const { typeChanges } = await svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
-
-    expect(typeChanges).toEqual([]);
-    expect(posts).toHaveLength(1);
-    // The per-request path finished the job: the Components PATCH went out
-    // on its own.
-    expect(perRequest.filter((c) => c.method === "PATCH")).toHaveLength(1);
-  });
-
-  it("does not re-probe $batch on a later bulkUpsert once it is known unsupported", async () => {
-    let batchAttempts = 0;
-    const http = contractCheckedHttp({
-      async request<T>(_method: string, path: string): Promise<T> {
-        if (path === "/api/v1/$batch") {
-          batchAttempts++;
-          throw new TM1Error({
-            code: TM1ErrorCode.NOT_FOUND,
-            message: "nope",
-            httpStatus: 404,
-          });
-        }
-        return undefined as T;
-      },
-    } as unknown as TM1HttpClient);
-    const svc = new ElementService(
-      http,
-      {} as unknown as CellService,
-      new BatchService(http),
+    const { svc, perRequest } = makeService({ throwOnBatch: refused });
+    await expect(svc.bulkUpsert("Dim", "Dim", WITH_CONSOL)).rejects.toBe(
+      refused,
     );
-
-    await svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
-    await svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
-    expect(batchAttempts).toBe(1);
-  });
-
-  it("does NOT fall back on a systemic transport failure (no silent re-drive of writes)", async () => {
-    const boom = new TM1Error({
-      code: TM1ErrorCode.CONNECTION_FAILED,
-      message: "socket died",
-    });
-    const { svc, perRequest } = makeService({ throwOnBatch: boom });
-    await expect(svc.bulkUpsert("Dim", "Dim", WITH_CONSOL)).rejects.toBe(boom);
     // Only the create went out; nothing was replayed per element.
     expect(perRequest).toHaveLength(1);
   });
-
-  it("does NOT fall back on a sub-request failure — that is a real element error", async () => {
-    const { svc, perRequest } = makeService({
-      onSub: (r) => ({
-        id: r.id,
-        status: 400,
-        body: { error: { message: "Invalid element type" } },
-      }),
-    });
-    await expect(
-      svc.bulkUpsert("Dim", "Dim", WITH_CONSOL),
-    ).rejects.toMatchObject({ message: "Invalid element type" });
-    expect(perRequest).toHaveLength(1);
-  });
-
-  it("uses the per-request path when no BatchService is wired", async () => {
-    const calls: string[] = [];
-    const http = contractCheckedHttp({
-      async request<T>(method: string, path: string): Promise<T> {
-        calls.push(`${method} ${path}`);
-        return undefined as T;
-      },
-    } as unknown as TM1HttpClient);
-    const svc = new ElementService(http, {} as unknown as CellService);
-    await svc.bulkUpsert("Dim", "Dim", [{ name: "L1", type: "Numeric" }]);
-    expect(calls.some((c) => c.includes("$batch"))).toBe(false);
-    expect(calls).toHaveLength(1);
-  });
-
-  it("BatchUnsupportedError never escapes bulkUpsert", async () => {
-    const { svc } = makeService({
-      throwOnBatch: new BatchUnsupportedError("synthetic"),
-    });
-    // A BatchUnsupportedError thrown by the transport stub is not a TM1Error, so
-    // it propagates out of BatchService untouched — bulkUpsert must still treat
-    // it as "no batch" and complete via the fallback.
-    await expect(svc.bulkUpsert("Dim", "Dim", WITH_CONSOL)).resolves.toEqual({
-      typeChanges: [],
-    });
-  });
 });
 
-// Same weight contract as the per-request path, plus the one thing only the
-// batch path can get wrong: two edges under one element must not reuse an id.
-// v12 rejects an envelope with duplicate ids outright.
+// The weights, plus the one thing only a batch can get wrong: two edges under
+// one element must not reuse an id. v12 rejects an envelope with duplicate ids
+// outright.
 describe("bulkUpsert batch path — consolidation weights", () => {
   const WEIGHTED: ElementCreate[] = [
     { name: "L1", type: "Numeric" },

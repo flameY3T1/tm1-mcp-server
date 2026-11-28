@@ -6,7 +6,6 @@
 // through CellService for the underlying MDX read and cellset PATCH.
 //
 // See docs/ARCHITECTURE.md for the layering.
-import { mapWithConcurrency } from "../../lib/concurrency.js";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
 import type {
   ElementAttributeValue,
@@ -14,7 +13,6 @@ import type {
   ElementUpdate,
 } from "../../types.js";
 import type { TM1HttpClient } from "../http.js";
-import { BatchUnsupportedError } from "./batch-service.js";
 import type {
   BatchRequest,
   BatchService,
@@ -25,11 +23,6 @@ import { rethrowIfSystemic } from "./fallback.js";
 import { escapeOdataLiteral, hierarchyKey, odataKey } from "./odata-page.js";
 import { escapeMdxName, mdxString } from "../../lib/mdx.js";
 import { tm1NameEquals, tm1NameKey } from "../../lib/tm1-name.js";
-
-// Max in-flight per-element REST calls within a single bulkUpsert pass. Bounds
-// pressure on TM1's worker pool (mirrors the cap the feeder-audit fan-out uses)
-// while removing the serialized 2-3N round-trips on an explicitly-bulk op.
-const BULK_UPSERT_CONCURRENCY = 8;
 
 // Names per `consolidatedAmong` request. Keeps the generated $filter well
 // inside any proxy URL limit while still costing one round-trip for the
@@ -105,10 +98,7 @@ export class ElementService {
   constructor(
     private readonly http: TM1HttpClient,
     private readonly cells: CellService,
-    // Optional so a caller (and the existing unit tests) can build an
-    // ElementService that only ever uses the per-request path. Production wires
-    // it, which turns bulkUpsert's N round-trips into a handful of $batch calls.
-    private readonly batch?: BatchService,
+    private readonly batch: BatchService,
   ) {}
 
   /**
@@ -414,59 +404,6 @@ export class ElementService {
   }
 
   /**
-   * Bulk upsert elements into a hierarchy. Two-pass to ensure leaves exist
-   * before consolidations reference them: pass 1 creates/upserts every element
-   * (PATCH on 409), pass 2 sets Components for Consolidated elements.
-   * POST/PATCH /api/v1/Dimensions('{d}')/Hierarchies('{h}')/Elements(...)
-   *
-   * Prefers OData `$batch` (a handful of round-trips) and falls back to the
-   * per-request fan-out when the server has no `$batch` endpoint. Both paths
-   * produce the identical result and the identical throw-on-any-failure
-   * contract; only the number of HTTP calls differs.
-   */
-  async bulkUpsert(
-    dimensionName: string,
-    hierarchyName: string,
-    elements: ElementCreate[],
-  ): Promise<{
-    typeChanges: Array<{ name: string; from: string; to: string }>;
-  }> {
-    if (this.batch && !this.batch.isKnownUnsupported) {
-      try {
-        return await this.bulkUpsertViaBatch(
-          dimensionName,
-          hierarchyName,
-          elements,
-        );
-      } catch (err) {
-        // ONLY "this server has no $batch" falls through. A sub-request failure
-        // is not an exception here (it is reported per item and rethrown as the
-        // element error), and a systemic transport/auth error propagates from
-        // BatchService — neither may silently re-drive the writes.
-        //
-        // Restarting on the per-request path cannot duplicate or lose work.
-        // BatchService raises BatchUnsupportedError only before the first
-        // successful batch on the connection, and the first envelope here is
-        // always side-effect free: creating does not batch (an atomic Elements
-        // POST, see createMissing), and ensureSupported() settles the verdict
-        // with a read-only probe before the first destructive pass (Type
-        // PATCH, Components). The restart re-creates nothing (every element
-        // now exists), probes the original types and applies the rest itself.
-        //
-        // A batch that fails AFTER one has succeeded (flaky gateway mid-chunk)
-        // propagates as a real error instead — which matters, because
-        // replaying an already-applied Type PATCH would re-probe, see the new
-        // type, and report no typeChange for a conversion that did discard
-        // leaf values.
-        //
-        // tests/unit/batch-fallback-safety.test.ts pins both halves of this.
-        if (!(err instanceof BatchUnsupportedError)) throw err;
-      }
-    }
-    return this.bulkUpsertPerRequest(dimensionName, hierarchyName, elements);
-  }
-
-  /**
    * Pass 1: create every element not yet in the hierarchy, in list order, and
    * return the prior type of each that already existed, by list index (a
    * repeated name in the list counts as existing, with the type its first
@@ -529,21 +466,22 @@ export class ElementService {
   }
 
   /**
-   * `$batch` implementation of bulkUpsert: create-the-missing with their
+   * Bulk upsert elements into a hierarchy: create the missing ones with their
    * prior types (one or two atomic POSTs and a read, see createMissing), then
-   * patch-the-types-that-differ and the consolidation Components patches.
-   * Each batched pass is chunked inside BatchService by request count AND
-   * serialized size, so N elements cost roughly 3 * ceil(N/200) calls —
-   * more when the sub-requests are large enough to hit the byte budget first.
+   * patch the types that differ, the consolidation Components and the
+   * weights. Those passes go through `$batch`, chunked inside BatchService by
+   * request count AND serialized size, so N elements cost roughly
+   * 3 * ceil(N/200) calls — more when the sub-requests hit the byte budget.
+   * Throws on the first failure in element order.
    */
-  private async bulkUpsertViaBatch(
+  async bulkUpsert(
     dimensionName: string,
     hierarchyName: string,
     elements: ElementCreate[],
   ): Promise<{
     typeChanges: Array<{ name: string; from: string; to: string }>;
   }> {
-    const batch = this.batch!;
+    const batch = this.batch;
     const baseUrl = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
     // Correlate by element INDEX, not name: names are caller-supplied and could
     // repeat, which would collapse two sub-responses onto one id.
@@ -553,11 +491,6 @@ export class ElementService {
     // Pass 1 — create the missing elements in list order and learn the prior
     // type of the others (see createMissing).
     const existing = await this.createMissing(baseUrl, elements);
-
-    // Every pass from here may destroy data (a Type PATCH discards leaf
-    // values). Settle $batch support first, so none of them is ever the
-    // envelope a fallback replays (see bulkUpsert).
-    await batch.ensureSupported();
 
     // Pass 1c — patch the types that actually differ.
     const typeChanges: Array<{ name: string; from: string; to: string }> = [];
@@ -636,130 +569,6 @@ export class ElementService {
         (id) => edgeOwner[Number(id.slice(1))] ?? Number.POSITIVE_INFINITY,
       );
     }
-
-    return { typeChanges };
-  }
-
-  /**
-   * Per-request fallback for bulkUpsert, used when the server has no `$batch`.
-   * Fans the calls out with bounded concurrency.
-   */
-  private async bulkUpsertPerRequest(
-    dimensionName: string,
-    hierarchyName: string,
-    elements: ElementCreate[],
-  ): Promise<{
-    typeChanges: Array<{ name: string; from: string; to: string }>;
-  }> {
-    const baseUrl = `/api/v1/${hierarchyKey(dimensionName, hierarchyName)}/Elements`;
-
-    // Pass 1: Create/upsert all elements without components. Same-type element
-    // writes are independent, so fan them out with bounded concurrency instead
-    // of one serialized round-trip each (was 2-3N sequential calls). The cap
-    // keeps constant pressure on TM1's worker pool. Each unit returns its
-    // type-change (or null); we collect them index-aligned AFTER settle so
-    // typeChanges stays in stable element order regardless of completion order.
-    const pass1 = await mapWithConcurrency(
-      elements,
-      BULK_UPSERT_CONCURRENCY,
-      async (
-        el,
-      ): Promise<{ name: string; from: string; to: string } | null> => {
-        const body: Record<string, unknown> = { Name: el.name, Type: el.type };
-        try {
-          await this.http.request<void>("POST", baseUrl, body);
-          return null;
-        } catch (err) {
-          if (err instanceof TM1Error && isAlreadyExists(err)) {
-            // Element already exists. Patch the type only when it actually
-            // differs (avoids a pointless write), and surface the change: a
-            // Numeric->Consolidated / Numeric->String conversion discards the
-            // element's leaf cell values, so the caller must be told it happened
-            // rather than have it occur silently.
-            const existing = await this.http
-              .request<{ Type: number | string }>(
-                "GET",
-                `${baseUrl}('${odataKey(el.name)}')?$select=Type`,
-              )
-              .catch((e: unknown): null => {
-                // A transport/auth outage here must NOT collapse into the
-                // unconditional-PATCH branch below: that would silently change the
-                // element type (discarding leaf values) on a network blip. Only a
-                // genuine "type unreadable" (e.g. NOT_FOUND) may fall through to null.
-                rethrowIfSystemic(e);
-                return null;
-              });
-            const from = existing ? normalizeElementType(existing.Type) : null;
-            if (from && from !== el.type) {
-              await this.http.request<void>(
-                "PATCH",
-                `${baseUrl}('${odataKey(el.name)}')`,
-                { Type: el.type },
-              );
-              return { name: el.name, from, to: el.type };
-            }
-            if (!from) {
-              // Type unreadable — preserve prior behaviour and patch unconditionally.
-              await this.http.request<void>(
-                "PATCH",
-                `${baseUrl}('${odataKey(el.name)}')`,
-                { Type: el.type },
-              );
-            }
-            return null;
-          }
-          throw err;
-        }
-      },
-    );
-
-    // Pass barrier: surface the first pass-1 failure (in element order) BEFORE
-    // any consolidation write. Pass 2 references leaves via Components, so it
-    // must not start until every leaf has settled — concurrency is safe within
-    // a pass but NOT across this barrier. Awaiting pass 1 preserves the prior
-    // "bulkUpsert throws if any element failed" contract.
-    const typeChanges = pass1.filter((c) => c !== null);
-
-    // Pass 2: Set components for consolidated elements.
-    // PATCH {Components:[...]} is FULL-REPLACE, not append (verified live vs
-    // TM1 v11: upserting [L3,L4] over existing [L1,L2] leaves the element with
-    // exactly {L3,L4}). Consolidations with no/empty components are skipped
-    // here, so an upsert that omits components leaves existing children intact
-    // — only a non-empty list rewrites the child set. Documented on the tool's
-    // `components` input so callers don't silently drop children. These writes
-    // are mutually independent (each targets a distinct element), so they fan
-    // out with the same bounded concurrency.
-    const consolidated = elements.filter(
-      (el) =>
-        el.type === "Consolidated" && el.components && el.components.length > 0,
-    );
-    await mapWithConcurrency(
-      consolidated,
-      BULK_UPSERT_CONCURRENCY,
-      async (el): Promise<void> => {
-        const path = `${baseUrl}('${odataKey(el.name)}')`;
-        const body = {
-          Components: el.components!.map((c) => ({
-            "@odata.id": `${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(c.name)}')`,
-            Weight: c.weight,
-          })),
-        };
-        await this.http.request<void>("PATCH", path, body);
-      },
-    );
-
-    // Pass 3: the weights, for the same reason as the $batch path — TM1 takes
-    // `Weight` in the Components link and ignores it, so every edge lands at 1
-    // until it is PATCHed on the Edge entity. Runs after pass 2 because the
-    // edge has to exist first.
-    await mapWithConcurrency(consolidated, BULK_UPSERT_CONCURRENCY, (el) =>
-      this.applyEdgeWeights(
-        dimensionName,
-        hierarchyName,
-        el.name,
-        el.components!,
-      ),
-    );
 
     return { typeChanges };
   }

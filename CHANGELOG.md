@@ -55,8 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused entry creates nothing, where the batch left the entries before it in place. When some
   names exist, the names and types are read once and only the missing elements are posted; the
   per-element type probe is gone. 400 new elements: 10.6 s to 41 ms on v12, 736 ms to 10 ms on
-  v11. Before the first destructive batch (type change, components), `$batch` support is settled
-  with a read-only probe, so a fallback never replays a write.
+  v11. The per-request fallback for a server without `$batch` is gone: both supported versions
+  have it, and a refused envelope now surfaces as the TM1 error instead of silently re-running
+  the writes one by one.
 - **`tm1_resolve_default_members` no longer calls every default member `defined`, and reports its
   real level.** The tool expected `DefaultMember` to answer 404 when none is maintained. TM1 answers
   with its own pick instead (measured on 11.8 and 12.5), so the tool labelled each hierarchy
