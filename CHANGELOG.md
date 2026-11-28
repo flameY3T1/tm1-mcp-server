@@ -47,6 +47,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tm1_resolve_default_members` no longer calls every default member `defined`, and reports its
+  real level.** The tool expected `DefaultMember` to answer 404 when none is maintained. TM1 answers
+  with its own pick instead (measured on 11.8 and 12.5), so the tool labelled each hierarchy
+  `source: "defined"`, `confidence: "high"`, and the level was always 0, because `Level` is a
+  navigation property there. The name is still the member TM1 uses. `defined` now needs the stored
+  default (`}HierarchyProperties` on v11, `DefaultMemberName` on v12) to be the one in effect.
+  Otherwise the result says `single_root` or `first_root` with `alternatives.roots`, and a stored
+  name that TM1 does not apply (element deleted, hierarchy not refreshed) is named in `warning`.
 - **Timeout hints on v12 no longer point at `tm1_list_threads`.** That tool is registered only on
   v11; v12 has `tm1_list_jobs` and `tm1_cancel_job`. The `LOCK_TIMEOUT` hint of a plain request now
   names the tools of the connected version, the generic `LOCK_TIMEOUT` hint names both, and the

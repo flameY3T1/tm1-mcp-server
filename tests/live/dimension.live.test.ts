@@ -473,3 +473,99 @@ describe.skipIf(!LIVE_ENABLED)(
     });
   },
 );
+
+// TM1 answers DefaultMember with its own pick when none is stored, so only a
+// stored default that is in effect may be labelled "defined".
+describe.skipIf(!LIVE_ENABLED)("live: default member resolution", () => {
+  const DM = `${SANDBOX}_DIM_DM`;
+  type RawHttp = {
+    request: <T>(method: string, url: string, body?: unknown) => Promise<T>;
+  };
+  let h: LiveHarness;
+  const raw = (): RawHttp => (h.client as unknown as { http: RawHttp }).http;
+  const base = `/api/v1/Dimensions('${DM}')/Hierarchies('${DM}')`;
+  const resolve = async () =>
+    (
+      await h.ok("tm1_resolve_default_members", {
+        items: [{ dimensionName: DM }],
+      })
+    ).json.results[0];
+  const store = async (name: string) => {
+    if (h.client.version === 12) {
+      await raw().request("PATCH", base, { DefaultMemberName: name });
+      return;
+    }
+    // v11 keeps it in a control cube that only TI writes reliably.
+    const proc = `${SANDBOX}_DM_SET`;
+    await h.ok("tm1_upsert_process", {
+      processName: proc,
+      prolog: `CellPutS('${name}', '}HierarchyProperties', '${DM}', 'hierarchy0', 'defaultMember'); RefreshMdxHierarchy('${DM}');`,
+    });
+    try {
+      await h.ok("tm1_execute_process", { processName: proc, confirm: proc });
+    } finally {
+      await h.call("tm1_delete_process", { processName: proc, confirm: proc });
+    }
+  };
+
+  beforeAll(async () => {
+    h = await getHarness();
+    await h.call("tm1_delete_dimension", { dimensionName: DM, confirm: DM });
+    await h.ok("tm1_create_dimension", { dimensionName: DM });
+    await h.ok("tm1_bulk_upsert_elements", {
+      dimensionName: DM,
+      elements: [
+        { name: "m_leaf", type: "Numeric" },
+        {
+          name: "b_root",
+          type: "Consolidated",
+          components: [{ name: "m_leaf" }],
+        },
+        { name: "a_root", type: "Consolidated" },
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await h.call("tm1_delete_dimension", { dimensionName: DM, confirm: DM });
+  });
+
+  it("unset: names TM1's own pick with its element level, labelled derived", async () => {
+    const effective = await raw().request<{ Name: string }>(
+      "GET",
+      `${base}/DefaultMember?$select=Name`,
+    );
+    const r = await resolve();
+    expect(r.resolved).toEqual({ name: effective.Name, level: 1 });
+    expect(r.source).toBe("first_root");
+    expect(r.confidence).toBe("medium");
+    expect(
+      r.alternatives.roots.map((x: { name: string }) => x.name).sort(),
+    ).toEqual(["a_root", "b_root"]);
+  });
+
+  it("stored and in effect: defined, high", async () => {
+    await store("a_root");
+    const r = await resolve();
+    expect(r).toMatchObject({
+      resolved: { name: "a_root", level: 1 },
+      source: "defined",
+      confidence: "high",
+    });
+  });
+
+  it("stored but stale (element deleted): not trusted, reported", async () => {
+    await h.ok("tm1_delete_element", {
+      dimensionName: DM,
+      hierarchyName: DM,
+      elementName: "a_root",
+      confirm: "a_root",
+    });
+    const r = await resolve();
+    expect(r.resolved.name).toBe("b_root");
+    expect(r.source).toBe("single_root");
+    expect(r.warning).toMatch(
+      /Stored default member 'a_root' is not in effect/,
+    );
+  });
+});

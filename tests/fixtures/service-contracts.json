@@ -135,6 +135,12 @@
       "total?": "number"
     },
     "dimensions.resolveDefaultMember": {
+      "alternatives?": {
+        "roots[]": {
+          "level": "number",
+          "name": "string"
+        }
+      },
       "confidence": "string",
       "dimension": "string",
       "hierarchy": "string",
@@ -142,7 +148,8 @@
         "level": "number",
         "name": "string"
       },
-      "source": "string"
+      "source": "string",
+      "warning?": "string"
     },
     "elements.bulkUpsert": {
       "typeChanges[]": {

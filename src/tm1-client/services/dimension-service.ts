@@ -4,7 +4,10 @@
 import { TM1Error, TM1ErrorCode } from "../../types.js";
 import type { Dimension } from "../../types.js";
 import type { TM1HttpClient } from "../http.js";
+import { escapeMdxName } from "../../lib/mdx.js";
+import { tm1NameKey } from "../../lib/tm1-name.js";
 import { freeCellset } from "./cellset-transform.js";
+import { rethrowIfSystemic } from "./fallback.js";
 import {
   filterClause,
   hierarchyKey,
@@ -285,9 +288,11 @@ export class DimensionService {
    * Designed for view/slicer construction where iterating tm1_get_hierarchy
    * across levels costs 3-8 round-trips per dimension.
    *
-   * Tier 1: DefaultMember attribute (high confidence — explicitly maintained).
-   * Tier 2: parentless roots (derived, not maintained) — single or multiple = medium.
-   * Tier 3: insertion-order index 1 fallback (low confidence — flat/cyclic hierarchies).
+   * The name is always the member TM1 uses (GET DefaultMember). Its label:
+   * "defined" (high) when the stored default names it; otherwise derived
+   * (medium): "single_root" or "first_root" with alternatives.roots.
+   * Only when DefaultMember answers 404/empty do the old tiers run on the
+   * full element list, ending at insertion-order index 1 (low).
    *
    * The `source` field tells callers whether the value is authoritative or inferred.
    * `alternatives.roots` is populated when multiple roots exist so callers can
@@ -300,19 +305,21 @@ export class DimensionService {
     const hier = hierarchyName ?? dimensionName;
     const base = `/api/v1/${hierarchyKey(dimensionName, hier)}`;
 
-    // Tier 1: explicit DefaultMember attribute.
+    // DefaultMember is the member TM1 actually uses, maintained or not: unset,
+    // it answers with TM1's own pick, not 404. Its Level is the MDX level
+    // (root = 0), so the element's TM1 level comes in through Element.
     try {
       const dm = await this.http.request<
-        { Name?: string; Level?: number } | undefined
-      >("GET", `${base}/DefaultMember?$select=Name,Level`);
+        { Name?: string; Element?: { Level?: number } } | undefined
+      >(
+        "GET",
+        `${base}/DefaultMember?$select=Name&$expand=Element($select=Level)`,
+      );
       if (dm && dm.Name) {
-        return {
-          dimension: dimensionName,
-          hierarchy: hier,
-          resolved: { name: dm.Name, level: dm.Level ?? 0 },
-          source: "defined",
-          confidence: "high",
-        };
+        return await this.classifyDefaultMember(dimensionName, hier, base, {
+          name: dm.Name,
+          level: dm.Element?.Level ?? 0,
+        });
       }
     } catch (err) {
       // 404 = no default member set; fall through. Other errors bubble.
@@ -388,5 +395,99 @@ export class DimensionService {
       warning:
         "No parentless roots detected (flat or cyclic hierarchy). Falling back to first element by insertion order — verify suitability for view slicers.",
     };
+  }
+
+  /**
+   * Label the member TM1 uses: "defined" only when the stored default names
+   * it. A stored name can differ from the one in effect (element deleted, name
+   * never existed, v11 hierarchy not refreshed), measured on 11.8 and 12.
+   */
+  private async classifyDefaultMember(
+    dimensionName: string,
+    hier: string,
+    base: string,
+    resolved: { name: string; level: number },
+  ): Promise<DefaultMemberResolution> {
+    const head = { dimension: dimensionName, hierarchy: hier, resolved };
+    const stored = await this.storedDefaultMember(dimensionName, hier);
+    if (stored && tm1NameKey(stored) === tm1NameKey(resolved.name)) {
+      return { ...head, source: "defined", confidence: "high" };
+    }
+    const stale = stored
+      ? `Stored default member '${stored}' is not in effect (element missing, or the hierarchy was not refreshed). `
+      : "";
+    // shortcut: alternatives list at most ROOT_SAMPLE roots (a flat hierarchy
+    // has one per element); raise it if callers need the full set.
+    const ROOT_SAMPLE = 50;
+    const res = await this.http.request<{
+      "@odata.count"?: number;
+      value: Array<{ Name: string; Level: number }>;
+    }>(
+      "GET",
+      `${base}/Elements?$select=Name,Level&$filter=not Parents/any()&$count=true&$top=${ROOT_SAMPLE}`,
+    );
+    const roots = res.value.map((r) => ({ name: r.Name, level: r.Level }));
+    const rootCount = res["@odata.count"] ?? roots.length;
+    if (rootCount === 1) {
+      return {
+        ...head,
+        source: "single_root",
+        confidence: "medium",
+        warning: `${stale}DefaultMember not maintained — TM1 uses its unique parentless root.`,
+      };
+    }
+    return {
+      ...head,
+      source: "first_root",
+      confidence: "medium",
+      alternatives: { roots },
+      warning: `${stale}DefaultMember not maintained — TM1 uses '${resolved.name}', the first of ${rootCount} parentless roots in hierarchy order. Inspect alternatives.roots${rootCount > roots.length ? ` (first ${roots.length})` : ""} to pick another.`,
+    };
+  }
+
+  /**
+   * The default member stored for a hierarchy, or null when none is set or it
+   * cannot be read. v12 keeps it on the hierarchy; v11 in the
+   * }HierarchyProperties cube, keyed 'Dim' or 'Dim:Hier'.
+   */
+  private async storedDefaultMember(
+    dimensionName: string,
+    hier: string,
+  ): Promise<string | null> {
+    try {
+      if (this.http.version === 12) {
+        const h = await this.http.request<{
+          DefaultMemberName?: string | null;
+        }>(
+          "GET",
+          `/api/v1/${hierarchyKey(dimensionName, hier)}?$select=DefaultMemberName`,
+        );
+        return h?.DefaultMemberName || null;
+      }
+      const dimEl =
+        tm1NameKey(hier) === tm1NameKey(dimensionName)
+          ? dimensionName
+          : `${dimensionName}:${hier}`;
+      const res = await this.http.request<{
+        ID: string;
+        Cells: Array<{ Value: string | number | null }>;
+      }>("POST", "/api/v1/ExecuteMDX?$expand=Cells($select=Value)", {
+        MDX:
+          "SELECT {[}HierarchyProperties].[defaultMember]} ON 0, " +
+          `{[}Dimensions].[${escapeMdxName(dimEl)}]} * {[}Hierarchies].[hierarchy0]} ON 1 ` +
+          "FROM [}HierarchyProperties]",
+      });
+      try {
+        const v = res.Cells?.[0]?.Value;
+        return v == null || String(v) === "" ? null : String(v);
+      } finally {
+        await freeCellset(this.http, res.ID);
+      }
+    } catch (err) {
+      // Denied or missing control cube: not provably maintained, so the
+      // caller labels it derived. Only systemic failures surface.
+      rethrowIfSystemic(err);
+      return null;
+    }
   }
 }

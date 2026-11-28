@@ -563,7 +563,12 @@
     },
     "GET /api/v1/Dimensions('*')/Hierarchies('*')/DefaultMember": {
       "@odata.context": "string",
-      "Level@odata.navigationLink": "string",
+      "Element?": {
+        "@odata.etag": "string",
+        "@odata.id": "string",
+        "Level": "number"
+      },
+      "Level@odata.navigationLink?": "string",
       "Name": "string"
     },
     "GET /api/v1/Dimensions('*')/Hierarchies('*')/ElementAttributes": {
@@ -578,6 +583,7 @@
       "@odata.count?": "number",
       "value[]": {
         "@odata.etag": "string",
+        "Level?": "number",
         "Name": "string",
         "Type?": "string"
       }
@@ -1210,7 +1216,7 @@
       },
       "Cells[]?": {
         "@odata.id": "string",
-        "FormattedValue": "string",
+        "FormattedValue?": "string",
         "Value": "null|number|string"
       },
       "ID": "string"

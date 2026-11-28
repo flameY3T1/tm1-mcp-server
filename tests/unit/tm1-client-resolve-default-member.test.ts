@@ -78,13 +78,34 @@ describe("DimensionService.resolveDefaultMember", () => {
     vi.unstubAllGlobals();
   });
 
-  it("Tier 1: returns source=defined when DefaultMember attribute is set", async () => {
-    fetchSpy.mockResolvedValueOnce(ok({ Name: "All Periods", Level: 4 }));
+  // Wire shape measured on 11.8 and 12: DefaultMember always answers (TM1's
+  // own pick when unset), its TM1 level sits on Element; what is stored lives
+  // in }HierarchyProperties (v11) or Hierarchy.DefaultMemberName (v12).
+  const member = (name: string, level: number) =>
+    ok({
+      Name: name,
+      Element: {
+        "@odata.etag": 'W/"e"',
+        "@odata.id": "Elements('x')",
+        Level: level,
+      },
+    });
+  const storedCell = (value: string) =>
+    ok({ ID: "cs1", Cells: [{ Value: value }] });
+  const route = (routes: Array<[RegExp, () => Response]>) =>
+    fetchSpy.mockImplementation((url: string) => {
+      const hit = routes.find(([re]) => re.test(decodeURIComponent(url)));
+      return Promise.resolve(hit ? hit[1]() : ok(undefined));
+    });
+
+  it("source=defined only when the stored default is the member in effect", async () => {
+    route([
+      [/DefaultMember\?/, () => member("All Periods", 4)],
+      [/ExecuteMDX/, () => storedCell("all periods")],
+    ]);
 
     const res = await client.dimensions.resolveDefaultMember("Period");
 
-    expect(fetchSpy).toHaveBeenCalledOnce();
-    expect(fetchSpy.mock.calls[0][0]).toContain("/DefaultMember");
     expect(res).toEqual({
       dimension: "Period",
       hierarchy: "Period",
@@ -92,10 +113,133 @@ describe("DimensionService.resolveDefaultMember", () => {
       source: "defined",
       confidence: "high",
     });
+    const mdx = JSON.parse(
+      fetchSpy.mock.calls.find((c) => String(c[0]).includes("ExecuteMDX"))![1]
+        .body as string,
+    ).MDX as string;
+    expect(mdx).toContain("[}Dimensions].[Period]");
+    expect(mdx).toContain("[}Hierarchies].[hierarchy0]");
+  });
+
+  it("v11 alternate hierarchy reads the 'Dim:Hier' cell, MDX-escaped", async () => {
+    route([
+      [/DefaultMember\?/, () => member("Top", 1)],
+      [/ExecuteMDX/, () => storedCell("Top")],
+    ]);
+
+    await client.dimensions.resolveDefaultMember("Re]gion", "Alt");
+
+    const mdx = JSON.parse(
+      fetchSpy.mock.calls.find((c) => String(c[0]).includes("ExecuteMDX"))![1]
+        .body as string,
+    ).MDX as string;
+    expect(mdx).toContain("[}Dimensions].[Re]]gion:Alt]");
+  });
+
+  it("unset default: TM1's pick keeps its name but is labelled first_root, not defined", async () => {
+    route([
+      [/DefaultMember\?/, () => member("b_root", 1)],
+      [/ExecuteMDX/, () => storedCell("")],
+      [
+        /Elements\?.*not Parents\/any\(\)/,
+        () =>
+          ok({
+            "@odata.count": 2,
+            value: [
+              { Name: "b_root", Level: 1 },
+              { Name: "a_root", Level: 1 },
+            ],
+          }),
+      ],
+    ]);
+
+    const res = await client.dimensions.resolveDefaultMember("Product");
+
+    expect(res.resolved).toEqual({ name: "b_root", level: 1 });
+    expect(res.source).toBe("first_root");
+    expect(res.confidence).toBe("medium");
+    expect(res.alternatives?.roots).toEqual([
+      { name: "b_root", level: 1 },
+      { name: "a_root", level: 1 },
+    ]);
+    expect(res.warning).toMatch(/first of 2 parentless roots/);
+  });
+
+  it("stale stored default (element gone) is reported, not trusted", async () => {
+    route([
+      [/DefaultMember\?/, () => member("Total", 2)],
+      [/ExecuteMDX/, () => storedCell("Deleted")],
+      [
+        /Elements\?.*not Parents\/any\(\)/,
+        () => ok({ "@odata.count": 1, value: [{ Name: "Total", Level: 2 }] }),
+      ],
+    ]);
+
+    const res = await client.dimensions.resolveDefaultMember("Region");
+
+    expect(res.source).toBe("single_root");
+    expect(res.confidence).toBe("medium");
+    expect(res.warning).toMatch(
+      /Stored default member 'Deleted' is not in effect/,
+    );
+  });
+
+  it("a denied }HierarchyProperties read degrades to derived, not an error", async () => {
+    route([
+      [/DefaultMember\?/, () => member("Total", 2)],
+      [
+        /ExecuteMDX/,
+        () =>
+          ({
+            ok: false,
+            status: 400,
+            statusText: "Bad Request",
+            headers: new Headers(),
+            text: vi.fn().mockResolvedValue(
+              JSON.stringify({
+                error: { code: "278", message: "ObjectSecurityNoReadRights" },
+              }),
+            ),
+          }) as unknown as Response,
+      ],
+      [
+        /Elements\?.*not Parents\/any\(\)/,
+        () => ok({ "@odata.count": 1, value: [{ Name: "Total", Level: 2 }] }),
+      ],
+    ]);
+
+    const res = await client.dimensions.resolveDefaultMember("Region");
+
+    expect(res.source).toBe("single_root");
+    expect(res.resolved).toEqual({ name: "Total", level: 2 });
+  });
+
+  it("v12 reads the stored name from Hierarchy.DefaultMemberName", async () => {
+    const config = { ...makeConfig(), version: 12 as const };
+    const sm = new SessionManager(config, mockLogger);
+    vi.spyOn(sm, "ensureSession").mockResolvedValue("s");
+    const v12 = new TM1Client(config, sm, mockLogger);
+    route([
+      [/DefaultMember\?/, () => member("a_root", 1)],
+      [
+        /\?\$select=DefaultMemberName/,
+        () => ok({ DefaultMemberName: "a_root" }),
+      ],
+    ]);
+
+    const res = await v12.dimensions.resolveDefaultMember("Product");
+
+    expect(res.source).toBe("defined");
+    expect(
+      fetchSpy.mock.calls.some((c) => String(c[0]).includes("ExecuteMDX")),
+    ).toBe(false);
   });
 
   it("Tier 1: defaults hierarchyName to dimensionName when omitted", async () => {
-    fetchSpy.mockResolvedValueOnce(ok({ Name: "Total", Level: 2 }));
+    route([
+      [/DefaultMember\?/, () => member("Total", 1)],
+      [/ExecuteMDX/, () => storedCell("Total")],
+    ]);
 
     await client.dimensions.resolveDefaultMember("Region");
 
@@ -106,7 +250,10 @@ describe("DimensionService.resolveDefaultMember", () => {
   });
 
   it("Tier 1: respects explicit hierarchyName parameter", async () => {
-    fetchSpy.mockResolvedValueOnce(ok({ Name: "Top", Level: 3 }));
+    route([
+      [/DefaultMember\?/, () => member("Top", 1)],
+      [/ExecuteMDX/, () => storedCell("Top")],
+    ]);
 
     await client.dimensions.resolveDefaultMember("Region", "Reporting");
 
@@ -134,23 +281,6 @@ describe("DimensionService.resolveDefaultMember", () => {
     expect(res.confidence).toBe("medium");
     expect(res.resolved).toEqual({ name: "Total", level: 3 });
     expect(res.warning).toMatch(/not maintained/);
-  });
-
-  it("D6: only the maintained DefaultMember attribute (source=defined) earns high confidence", async () => {
-    // Maintained default → high.
-    fetchSpy.mockResolvedValueOnce(ok({ Name: "All Periods", Level: 4 }));
-    const maintained = await client.dimensions.resolveDefaultMember("Period");
-    expect(maintained.source).toBe("defined");
-    expect(maintained.confidence).toBe("high");
-
-    // Server-fallback default (unique root) → downgraded, never high.
-    fetchSpy.mockResolvedValueOnce(notFound());
-    fetchSpy.mockResolvedValueOnce(
-      ok({ value: [{ Name: "Total", Level: 3, Parents: [] }] }),
-    );
-    const fallback = await client.dimensions.resolveDefaultMember("Region");
-    expect(fallback.source).toBe("single_root");
-    expect(fallback.confidence).not.toBe("high");
   });
 
   it("Tier 2 (single root): also falls through 204 empty DefaultMember", async () => {
@@ -239,7 +369,10 @@ describe("DimensionService.resolveDefaultMember", () => {
   });
 
   it("encodes special characters in dimension and hierarchy names", async () => {
-    fetchSpy.mockResolvedValueOnce(ok({ Name: "X", Level: 1 }));
+    route([
+      [/DefaultMember\?/, () => member("X", 1)],
+      [/ExecuteMDX/, () => storedCell("X")],
+    ]);
 
     await client.dimensions.resolveDefaultMember("My Dim", "My Hier");
 
