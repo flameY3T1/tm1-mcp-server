@@ -54,10 +54,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with one POST of an `Elements` array, which keeps the order on both versions and is atomic: one
   refused entry creates nothing, where the batch left the entries before it in place. When some
   names exist, the names and types are read once and only the missing elements are posted; the
-  per-element type probe is gone. 400 new elements: 10.6 s to 41 ms on v12, 736 ms to 10 ms on
+  per-element type probe is gone. 400 new elements: 9.5 s to 41 ms on v12, 736 ms to 10 ms on
   v11. The per-request fallback for a server without `$batch` is gone: both supported versions
   have it, and a refused envelope now surfaces as the TM1 error instead of silently re-running
   the writes one by one.
+- **`tm1_bulk_upsert_elements` checks the components before it writes anything.** TM1 refuses a
+  component that does not exist, a String component and an element in its own subtree only in the
+  components step, after the consolidations ahead of it were already rebuilt (measured on 11.8 and
+  12.5; on v12 which entry of a cycle fails is random). Those cases now stop the call with
+  `VALIDATION_ERROR` and every problem named, before an element is created or changed. Only a child
+  outside the list costs a read of the hierarchy. A cycle through existing edges that the call does
+  not replace is still left to TM1.
 - **`tm1_resolve_default_members` no longer calls every default member `defined`, and reports its
   real level.** The tool expected `DefaultMember` to answer 404 when none is maintained. TM1 answers
   with its own pick instead (measured on 11.8 and 12.5), so the tool labelled each hierarchy

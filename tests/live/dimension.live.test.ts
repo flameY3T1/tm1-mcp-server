@@ -688,4 +688,29 @@ describe.skipIf(!LIVE_ENABLED)("live: default member resolution", () => {
       await h.call("tm1_delete_dimension", { dimensionName: D3, confirm: D3 });
     }
   });
+
+  it("bulk_upsert_elements refuses a missing component before writing anything", async () => {
+    const D4 = `${SANDBOX}_DIM_DM4`;
+    await h.call("tm1_delete_dimension", { dimensionName: D4, confirm: D4 });
+    await h.ok("tm1_create_dimension", { dimensionName: D4 });
+    try {
+      const r = await h.call("tm1_bulk_upsert_elements", {
+        dimensionName: D4,
+        elements: [
+          { name: "Jan", type: "Numeric" },
+          { name: "Q1", type: "Consolidated", components: [{ name: "Jan" }] },
+          { name: "Q2", type: "Consolidated", components: [{ name: "Sepp" }] },
+        ],
+      });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("'Sepp' (component of 'Q2') does not exist");
+      const els = await raw().request<{ value: unknown[] }>(
+        "GET",
+        `/api/v1/Dimensions('${D4}')/Hierarchies('${D4}')/Elements?$select=Name`,
+      );
+      expect(els.value).toEqual([]);
+    } finally {
+      await h.call("tm1_delete_dimension", { dimensionName: D4, confirm: D4 });
+    }
+  });
 });

@@ -289,6 +289,114 @@ describe("ElementService.bulkUpsert — create and $batch path", () => {
   });
 });
 
+// TM1 refuses these in the Components pass, after the consolidations ahead of
+// the refused one were already rebuilt (measured on 11.8 and 12.5), so they
+// are refused before anything is written.
+describe("ElementService.bulkUpsert — components checked before writing", () => {
+  const refused = async (
+    elements: ElementCreate[],
+    existing: Record<string, string> = {},
+  ) => {
+    const { svc, posts, batches } = makeService({ existing });
+    const err = await svc.bulkUpsert("Dim", "Dim", elements).catch((e) => e);
+    expect(err).toMatchObject({ code: TM1ErrorCode.VALIDATION_ERROR });
+    expect(posts).toEqual([]);
+    expect(batches).toEqual([]);
+    return (err as TM1Error).message;
+  };
+
+  it("a component that exists nowhere", async () => {
+    const msg = await refused(
+      [
+        {
+          name: "C1",
+          type: "Consolidated",
+          components: [{ name: "L1", weight: 1 }],
+        },
+        {
+          name: "C2",
+          type: "Consolidated",
+          components: [{ name: "Sepp", weight: 1 }],
+        },
+      ],
+      { L1: "Numeric" },
+    );
+    expect(msg).toContain("'Sepp' (component of 'C2') does not exist");
+  });
+
+  it("a String component, from the list or the hierarchy", async () => {
+    const msg = await refused(
+      [
+        { name: "S1", type: "String" },
+        {
+          name: "C1",
+          type: "Consolidated",
+          components: [
+            { name: "S1", weight: 1 },
+            { name: "S2", weight: 1 },
+          ],
+        },
+      ],
+      { S2: "String" },
+    );
+    expect(msg).toContain("'S1' (component of 'C1') is a String element");
+    expect(msg).toContain("'S2' (component of 'C1') is a String element");
+  });
+
+  it("an element in its own subtree", async () => {
+    const self = await refused([
+      {
+        name: "A",
+        type: "Consolidated",
+        components: [{ name: "a", weight: 1 }],
+      },
+    ]);
+    expect(self).toContain("circular components: A > A");
+    const cycle = await refused([
+      {
+        name: "A",
+        type: "Consolidated",
+        components: [{ name: "B", weight: 1 }],
+      },
+      {
+        name: "B",
+        type: "Consolidated",
+        components: [{ name: "C", weight: 1 }],
+      },
+      {
+        name: "C",
+        type: "Consolidated",
+        components: [{ name: "A", weight: 1 }],
+      },
+    ]);
+    expect(cycle).toContain("circular components: A > B > C > A");
+  });
+
+  it("reads the hierarchy only for children outside the list, and reuses that read", async () => {
+    const { svc, posts, perRequest } = makeService({
+      existing: { Old: "Numeric" },
+    });
+    await svc.bulkUpsert("Dim", "Dim", [
+      { name: "L1", type: "Numeric" },
+      {
+        name: "C1",
+        type: "Consolidated",
+        components: [
+          { name: "L1", weight: 1 },
+          { name: "Old", weight: 1 },
+        ],
+      },
+    ]);
+    // One read, then only the missing elements: no refused optimistic POST.
+    expect(perRequest.map((r) => r.method)).toEqual(["GET", "POST"]);
+    expect(posts.map((p) => p.map((e) => e.Name))).toEqual([["L1", "C1"]]);
+
+    const plain = makeService();
+    await plain.svc.bulkUpsert("Dim", "Dim", WITH_CONSOL);
+    expect(plain.perRequest.map((r) => r.method)).toEqual(["POST"]);
+  });
+});
+
 describe("ElementService.bulkUpsert — no $batch", () => {
   it("surfaces a refused envelope instead of re-driving the writes", async () => {
     const refused = new TM1Error({

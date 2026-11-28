@@ -403,6 +403,90 @@ export class ElementService {
     return hits;
   }
 
+  /** Every element's type in the hierarchy, keyed by tm1NameKey. */
+  private async readTypes(baseUrl: string): Promise<Map<string, string>> {
+    const present = await this.http.request<{
+      value: Array<{ Name: string; Type: number | string }>;
+    }>("GET", `${baseUrl}?$select=Name,Type`);
+    return new Map(
+      present.value.map((e) => [
+        tm1NameKey(e.Name),
+        normalizeElementType(e.Type),
+      ]),
+    );
+  }
+
+  /**
+   * Refuse before anything is written what TM1 would refuse half-way through
+   * the Components pass, after the consolidations ahead of it were already
+   * rebuilt: a child that does not exist (404), a String child (400), an
+   * element in its own subtree (400 DimensionHasCircularReferences). Measured
+   * on 11.8 and 12.5. Reads the hierarchy only when a child is not in the
+   * list, and returns that read for pass 1 to reuse.
+   * shortcut: a cycle through existing edges this call does not replace is
+   * left to TM1; finding it means reading every edge of the hierarchy.
+   */
+  private async checkComponents(
+    baseUrl: string,
+    elements: ElementCreate[],
+  ): Promise<Map<string, string> | undefined> {
+    // Later entries win, as pass 1c and pass 2 apply them in list order; an
+    // entry without components leaves an earlier entry's components in place.
+    const type = new Map<string, string>();
+    const label = new Map<string, string>();
+    const kids = new Map<string, string[]>();
+    for (const el of elements) {
+      const k = tm1NameKey(el.name);
+      type.set(k, el.type);
+      label.set(k, el.name);
+      if (el.type === "Consolidated" && el.components?.length)
+        kids.set(
+          k,
+          el.components.map((c) => c.name),
+        );
+    }
+    const outside = [...kids.values()]
+      .flat()
+      .some((c) => !type.has(tm1NameKey(c)));
+    const present = outside ? await this.readTypes(baseUrl) : undefined;
+
+    const problems: string[] = [];
+    for (const [p, list] of kids) {
+      for (const c of list) {
+        const t = type.get(tm1NameKey(c)) ?? present?.get(tm1NameKey(c));
+        const where = `'${c}' (component of '${label.get(p)}')`;
+        if (t === undefined) problems.push(`${where} does not exist`);
+        else if (t === "String")
+          problems.push(`${where} is a String element, which TM1 refuses`);
+      }
+    }
+    const state = new Map<string, "open" | "done">();
+    const walk = (k: string, path: string[]): void => {
+      if (state.get(k) === "done") return;
+      if (state.get(k) === "open") {
+        const from = path.indexOf(label.get(k)!);
+        problems.push(
+          `circular components: ${[...path.slice(from), label.get(k)].join(" > ")}`,
+        );
+        return;
+      }
+      state.set(k, "open");
+      for (const c of kids.get(k) ?? [])
+        if (kids.has(tm1NameKey(c)))
+          walk(tm1NameKey(c), [...path, label.get(k)!]);
+      state.set(k, "done");
+    };
+    for (const k of kids.keys()) walk(k, []);
+
+    if (problems.length > 0) {
+      throw new TM1Error({
+        code: TM1ErrorCode.VALIDATION_ERROR,
+        message: `Nothing written: ${problems.length} component problem(s): ${problems.slice(0, 20).join("; ")}${problems.length > 20 ? "; …" : ""}`,
+      });
+    }
+    return present;
+  }
+
   /**
    * Pass 1: create every element not yet in the hierarchy, in list order, and
    * return the prior type of each that already existed, by list index (a
@@ -417,6 +501,7 @@ export class ElementService {
   private async createMissing(
     baseUrl: string,
     elements: ElementCreate[],
+    known?: Map<string, string>,
   ): Promise<Map<number, string>> {
     const firstOf = new Map<string, number>();
     const firsts: number[] = [];
@@ -435,23 +520,25 @@ export class ElementService {
         baseUrl,
         idx.map((i) => ({ Name: elements[i]!.name, Type: elements[i]!.type })),
       );
-    const prior = new Map<string, string>();
-    try {
-      if (firsts.length > 0) await post(firsts);
-    } catch (err) {
-      rethrowIfSystemic(err);
-      if (!isAlreadyExists(err as TM1Error)) throw err;
-      const present = await this.http.request<{
-        value: Array<{ Name: string; Type: number | string }>;
-      }>("GET", `${baseUrl}?$select=Name,Type`);
-      for (const e of present.value)
-        prior.set(tm1NameKey(e.Name), normalizeElementType(e.Type));
+    const postMissing = async (prior: Map<string, string>) => {
       const missing = firsts.filter(
         (i) => !prior.has(tm1NameKey(elements[i]!.name)),
       );
       // Still "already exists" here means a clash the name list cannot show
       // (an alias, say): a genuine error, thrown as is.
       if (missing.length > 0) await post(missing);
+    };
+    let prior = known ?? new Map<string, string>();
+    if (known) await postMissing(known);
+    else {
+      try {
+        if (firsts.length > 0) await post(firsts);
+      } catch (err) {
+        rethrowIfSystemic(err);
+        if (!isAlreadyExists(err as TM1Error)) throw err;
+        prior = await this.readTypes(baseUrl);
+        await postMissing(prior);
+      }
     }
     const existing = new Map<number, string>();
     for (const i of firsts) {
@@ -488,9 +575,11 @@ export class ElementService {
     const idOf = (i: number): string => `e${i}`;
     const indexOf = (id: string): number => Number(id.slice(1));
 
+    // Pass 0 — refuse what TM1 would refuse mid-way (see checkComponents).
     // Pass 1 — create the missing elements in list order and learn the prior
     // type of the others (see createMissing).
-    const existing = await this.createMissing(baseUrl, elements);
+    const present = await this.checkComponents(baseUrl, elements);
+    const existing = await this.createMissing(baseUrl, elements, present);
 
     // Pass 1c — patch the types that actually differ.
     const typeChanges: Array<{ name: string; from: string; to: string }> = [];
