@@ -124,8 +124,17 @@ export const registerTraceDataFlow = defineTool({
     ]);
     // What each process really reads: the stored datasource, overlaid with
     // the one its Prolog sets.
-    const { effective: dsList, unresolved: unresolvedDatasources } =
+    const { effective: dsList, unresolved: allUnresolved } =
       applyCodeDatasources(storedDs, index.codeDatasourceByProcess);
+    // Only what can concern this cube: an open cube name, or this cube with
+    // an open view or type. A known other cube cannot be read here.
+    const cubeOf = new Map(
+      dsList.map((ds) => [tm1NameKey(ds.name), ds.sourceName]),
+    );
+    const unresolvedDatasources = allUnresolved.filter((u) => {
+      const cube = cubeOf.get(tm1NameKey(u.process));
+      return cube === undefined || tm1NameKey(cube) === tm1NameKey(cubeName);
+    });
 
     let datasourceMembership: DatasourceMembership | undefined;
     if (element && dimension && resolveDatasourceMembership) {

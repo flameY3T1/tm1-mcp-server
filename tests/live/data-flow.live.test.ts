@@ -19,6 +19,7 @@ const DST = `${SANDBOX}_DF_DST`;
 const VIEW = `${SANDBOX}_DF_VIEW`;
 const P_LIT = `${SANDBOX}_DF_LIT`;
 const P_PARAM = `${SANDBOX}_DF_PARAM`;
+const P_OTHER = `${SANDBOX}_DF_OTHER`;
 const P_GONE = `${SANDBOX}_DF_GONE`;
 
 describe.skipIf(!LIVE_ENABLED)(
@@ -78,6 +79,11 @@ describe.skipIf(!LIVE_ENABLED)(
         prolog: prolog(`'${SRC}'`, `'${VIEW}_MISSING'`),
         data,
       });
+      // Reads DST through a view only the run names: concerns DST, not SRC.
+      await h.ok("tm1_upsert_process", {
+        processName: P_OTHER,
+        prolog: prolog(`'${DST}'`, "sView"),
+      });
       await h.ok("tm1_invalidate_callgraph_cache", {});
     }, 120_000);
 
@@ -101,6 +107,19 @@ describe.skipIf(!LIVE_ENABLED)(
         process: P_PARAM,
         variable: "DatasourceNameForServer",
         expr: "pSrc",
+      });
+      const listed = (
+        r.json.unresolvedDatasources as Array<{ process: string }>
+      ).map((u) => u.process);
+      expect(listed).not.toContain(P_OTHER);
+      const own = await h.ok("tm1_trace_data_flow", {
+        cubeName: DST,
+        direction: "downstream",
+      });
+      expect(own.json.unresolvedDatasources).toContainEqual({
+        process: P_OTHER,
+        variable: "DatasourceCubeview",
+        expr: "sView",
       });
     });
 

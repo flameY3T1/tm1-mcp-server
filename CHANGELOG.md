@@ -64,8 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most of Bedrock among them). Constant values, also built through local variables and `|`, now
   count as the process's datasource, in the cube flow and in element tracing, and are marked
   `datasourceSetInCode`. A value from a parameter or a computed expression is listed in the new
-  `unresolvedDatasources`, with process, variable and expression, rather than guessed from a
-  default. View and subset datasources that could not be read are now named in
+  `unresolvedDatasources`, with process, variable and every variant it is assigned, rather than
+  guessed from a default; only entries whose cube is open or is the traced cube are listed. View and subset datasources that could not be read are now named in
   `element.datasourceFetchErrors` instead of only counted.
 - **`tm1_bulk_upsert_elements` checks the components before it writes anything.** TM1 refuses a
   component that does not exist, a String component and an element in its own subtree only in the
