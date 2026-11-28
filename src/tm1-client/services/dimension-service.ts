@@ -315,11 +315,8 @@ export class DimensionService {
         };
       }
     } catch (err) {
-      // 404/204 = no default member set; fall through. Other errors bubble.
-      if (!(
-        err instanceof TM1Error &&
-        (err.httpStatus === 404 || err.httpStatus === 204)
-      )) {
+      // 404 = no default member set; fall through. Other errors bubble.
+      if (!(err instanceof TM1Error && err.httpStatus === 404)) {
         throw err;
       }
     }

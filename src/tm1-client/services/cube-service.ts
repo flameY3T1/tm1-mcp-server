@@ -197,10 +197,7 @@ export class CubeService {
         skipCheck: rulesText.toUpperCase().includes("SKIPCHECK"),
       };
     } catch (err) {
-      if (
-        err instanceof TM1Error &&
-        (err.httpStatus === 404 || err.httpStatus === 204)
-      ) {
+      if (err instanceof TM1Error && err.httpStatus === 404) {
         return empty();
       }
       throw err;

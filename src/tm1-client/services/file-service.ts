@@ -228,7 +228,8 @@ export class FileService {
       try {
         return (await this.appsResolve(parts)).entry !== undefined;
       } catch (e) {
-        if ((e as { code?: string }).code === "NOT_FOUND") return false;
+        if (e instanceof TM1Error && e.code === TM1ErrorCode.NOT_FOUND)
+          return false;
         throw e;
       }
     }
@@ -239,7 +240,8 @@ export class FileService {
       );
       return true;
     } catch (e) {
-      if ((e as { code?: string }).code === "NOT_FOUND") return false;
+      if (e instanceof TM1Error && e.code === TM1ErrorCode.NOT_FOUND)
+        return false;
       throw e;
     }
   }
