@@ -3,6 +3,7 @@
 // CompileProcess (server-side syntax check, with and without saving).
 //
 // See docs/ARCHITECTURE.md for the layering.
+import type pino from "pino";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
 import type { NativeProcessHeader } from "../../lib/git-process.js";
 import type {
@@ -57,6 +58,87 @@ function decodeVariable(v: RawProcessVariable): ProcessVariable {
     ...(v.StartByte !== undefined ? { startByte: v.StartByte } : {}),
     ...(v.EndByte !== undefined ? { endByte: v.EndByte } : {}),
   };
+}
+
+function encodeVariable(v: ProcessVariable): Record<string, unknown> {
+  return {
+    Name: v.name,
+    Type: v.type,
+    Position: v.position,
+    StartByte: v.startByte ?? 0,
+    EndByte: v.endByte ?? 0,
+  };
+}
+
+// Every DataSource property besides Type. TM1 uses the same camelCase names on
+// the wire, so one list serves reads and writes; the order is the order reads
+// return them in.
+const DATASOURCE_FIELDS = [
+  "dataSourceNameForServer",
+  "dataSourceNameForClient",
+  "asciiDelimiterType",
+  "asciiDelimiterChar",
+  "asciiQuoteCharacter",
+  "asciiHeaderRecords",
+  "asciiDecimalSeparator",
+  "asciiThousandSeparator",
+  "usesUnicode",
+  "userName",
+  "password",
+  "query",
+  "view",
+  "subset",
+] as const satisfies ReadonlyArray<Exclude<keyof DataSource, "type">>;
+
+/** Write body for a DataSource; drops usesUnicode where TM1 rejects it. */
+function encodeDataSource(
+  ds: DataSource,
+  logger: pino.Logger,
+  processName: string | undefined,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { Type: ds.type };
+  for (const f of DATASOURCE_FIELDS) {
+    if (ds[f] === undefined) continue;
+    if (f === "usesUnicode" && !acceptsUsesUnicode(ds.type)) {
+      logger.warn(
+        { processName, dataSourceType: ds.type },
+        "DataSource.usesUnicode applies to ODBC sources only and is being dropped (TM1 rejects it as 'unprocessed properties' for other types)",
+      );
+      continue;
+    }
+    body[f] = ds[f];
+  }
+  return body;
+}
+
+type RawCompileErrors = {
+  value?: Array<{ LineNumber?: number; Procedure?: string; Message?: string }>;
+};
+
+// tm1.Compile and CompileProcess answer alike. A TM1 error is a compile
+// failure; a systemic transport/auth failure must propagate instead, because
+// an outage is not a broken process.
+async function toCompileResult(
+  request: Promise<RawCompileErrors>,
+): Promise<CompileResult> {
+  try {
+    const response = await request;
+    const errors = (response?.value ?? []).map((e) => ({
+      lineNumber: e.LineNumber,
+      procedure: e.Procedure,
+      message: e.Message ?? "",
+    }));
+    return { success: errors.length === 0, errors };
+  } catch (err) {
+    rethrowIfSystemic(err);
+    if (err instanceof TM1Error) {
+      return {
+        success: false,
+        errors: [{ message: err.details ?? err.message }],
+      };
+    }
+    throw err;
+  }
 }
 
 /** Variables of a process together with the datasource columns it ignores. */
@@ -850,49 +932,16 @@ export class ProcessService {
         "Unknown TI datasource type from TM1; passing through unchanged",
       );
     }
-    return {
-      type: ds.Type as DataSource["type"],
-      ...(ds.dataSourceNameForServer !== undefined
-        ? { dataSourceNameForServer: ds.dataSourceNameForServer }
-        : {}),
-      ...(ds.dataSourceNameForClient !== undefined
-        ? { dataSourceNameForClient: ds.dataSourceNameForClient }
-        : {}),
-      ...(ds.asciiDelimiterType !== undefined
-        ? { asciiDelimiterType: ds.asciiDelimiterType }
-        : {}),
-      ...(ds.asciiDelimiterChar !== undefined
-        ? { asciiDelimiterChar: ds.asciiDelimiterChar }
-        : {}),
-      ...(ds.asciiQuoteCharacter !== undefined
-        ? { asciiQuoteCharacter: ds.asciiQuoteCharacter }
-        : {}),
-      ...(ds.asciiHeaderRecords !== undefined
-        ? { asciiHeaderRecords: ds.asciiHeaderRecords }
-        : {}),
-      ...(ds.asciiDecimalSeparator !== undefined
-        ? { asciiDecimalSeparator: ds.asciiDecimalSeparator }
-        : {}),
-      ...(ds.asciiThousandSeparator !== undefined
-        ? { asciiThousandSeparator: ds.asciiThousandSeparator }
-        : {}),
-      ...(ds.usesUnicode !== undefined ? { usesUnicode: ds.usesUnicode } : {}),
-      ...(ds.userName !== undefined ? { userName: ds.userName } : {}),
+    const out: Record<string, unknown> = { type: ds.Type };
+    for (const f of DATASOURCE_FIELDS) {
+      const v = ds[f];
+      if (v === undefined) continue;
       // Never surface the ODBC datasource password to the caller/LLM — return a
       // presence marker so the field stays observable without leaking the credential.
-      ...(ds.password !== undefined
-        ? {
-            password: opts?.includeSecrets
-              ? ds.password
-              : ds.password
-                ? "[redacted]"
-                : "",
-          }
-        : {}),
-      ...(ds.query !== undefined ? { query: ds.query } : {}),
-      ...(ds.view !== undefined ? { view: ds.view } : {}),
-      ...(ds.subset !== undefined ? { subset: ds.subset } : {}),
-    };
+      out[f] =
+        f === "password" && !opts?.includeSecrets ? (v ? "[redacted]" : "") : v;
+    }
+    return out as DataSource;
   }
 
   /**
@@ -965,42 +1014,9 @@ export class ProcessService {
     dataSource: DataSource,
   ): Promise<void> {
     const path = `/api/v1/Processes('${odataKey(processName)}')`;
-    const dsBody: Record<string, unknown> = { Type: dataSource.type };
-    if (dataSource.dataSourceNameForServer !== undefined)
-      dsBody.dataSourceNameForServer = dataSource.dataSourceNameForServer;
-    if (dataSource.dataSourceNameForClient !== undefined)
-      dsBody.dataSourceNameForClient = dataSource.dataSourceNameForClient;
-    if (dataSource.asciiDelimiterType !== undefined)
-      dsBody.asciiDelimiterType = dataSource.asciiDelimiterType;
-    if (dataSource.asciiDelimiterChar !== undefined)
-      dsBody.asciiDelimiterChar = dataSource.asciiDelimiterChar;
-    if (dataSource.asciiQuoteCharacter !== undefined)
-      dsBody.asciiQuoteCharacter = dataSource.asciiQuoteCharacter;
-    if (dataSource.asciiHeaderRecords !== undefined)
-      dsBody.asciiHeaderRecords = dataSource.asciiHeaderRecords;
-    if (dataSource.asciiDecimalSeparator !== undefined)
-      dsBody.asciiDecimalSeparator = dataSource.asciiDecimalSeparator;
-    if (dataSource.asciiThousandSeparator !== undefined)
-      dsBody.asciiThousandSeparator = dataSource.asciiThousandSeparator;
-    if (dataSource.usesUnicode !== undefined) {
-      if (acceptsUsesUnicode(dataSource.type)) {
-        dsBody.usesUnicode = dataSource.usesUnicode;
-      } else {
-        this.http.logger.warn(
-          { processName, dataSourceType: dataSource.type },
-          "DataSource.usesUnicode applies to ODBC sources only and is being dropped from the PATCH (TM1 rejects it as 'unprocessed properties' for other types)",
-        );
-      }
-    }
-    if (dataSource.userName !== undefined)
-      dsBody.userName = dataSource.userName;
-    if (dataSource.password !== undefined)
-      dsBody.password = dataSource.password;
-    if (dataSource.query !== undefined) dsBody.query = dataSource.query;
-    if (dataSource.view !== undefined) dsBody.view = dataSource.view;
-    if (dataSource.subset !== undefined) dsBody.subset = dataSource.subset;
-
-    await this.http.request<void>("PATCH", path, { DataSource: dsBody });
+    await this.http.request<void>("PATCH", path, {
+      DataSource: encodeDataSource(dataSource, this.http.logger, processName),
+    });
   }
 
   /**
@@ -1121,13 +1137,7 @@ export class ProcessService {
           message: `Variable name(s) ${reserved.join(", ")} are reserved by TM1 and cannot be set over REST. Remove them from the variables list.`,
         });
       }
-      body.Variables = vars.map((v) => ({
-        Name: v.name,
-        Type: v.type,
-        Position: v.position,
-        StartByte: v.startByte ?? 0,
-        EndByte: v.endByte ?? 0,
-      }));
+      body.Variables = vars.map(encodeVariable);
     }
     // Patching Variables alone leaves whatever VariablesUIData the process
     // already has (measured on 12.5), which is right for an edit that keeps the
@@ -1167,32 +1177,9 @@ export class ProcessService {
    */
   async compile(processName: string): Promise<CompileResult> {
     const path = `/api/v1/Processes('${odataKey(processName)}')/tm1.Compile`;
-    try {
-      const response = await this.http.request<{
-        value?: Array<{
-          LineNumber?: number;
-          Procedure?: string;
-          Message?: string;
-        }>;
-      }>("POST", path, {});
-      const errors = (response?.value ?? []).map((e) => ({
-        lineNumber: e.LineNumber,
-        procedure: e.Procedure,
-        message: e.Message ?? "",
-      }));
-      return { success: errors.length === 0, errors };
-    } catch (err) {
-      // Systemic transport/auth failures must propagate rather than be reported
-      // as a compile failure — an outage is not a broken process.
-      rethrowIfSystemic(err);
-      if (err instanceof TM1Error) {
-        return {
-          success: false,
-          errors: [{ message: err.details ?? err.message }],
-        };
-      }
-      throw err;
-    }
+    return toCompileResult(
+      this.http.request<RawCompileErrors>("POST", path, {}),
+    );
   }
 
   /**
@@ -1217,74 +1204,18 @@ export class ProcessService {
     }
 
     if (input.variables) {
-      processBody.Variables = input.variables.map((v) => ({
-        Name: v.name,
-        Type: v.type,
-        Position: v.position,
-        StartByte: v.startByte ?? 0,
-        EndByte: v.endByte ?? 0,
-      }));
+      processBody.Variables = input.variables.map(encodeVariable);
     }
 
-    if (input.dataSource) {
-      const ds = input.dataSource;
-      const dsBody: Record<string, unknown> = { Type: ds.type };
-      if (ds.dataSourceNameForServer !== undefined)
-        dsBody.dataSourceNameForServer = ds.dataSourceNameForServer;
-      if (ds.dataSourceNameForClient !== undefined)
-        dsBody.dataSourceNameForClient = ds.dataSourceNameForClient;
-      if (ds.asciiDelimiterType !== undefined)
-        dsBody.asciiDelimiterType = ds.asciiDelimiterType;
-      if (ds.asciiDelimiterChar !== undefined)
-        dsBody.asciiDelimiterChar = ds.asciiDelimiterChar;
-      if (ds.asciiQuoteCharacter !== undefined)
-        dsBody.asciiQuoteCharacter = ds.asciiQuoteCharacter;
-      if (ds.asciiHeaderRecords !== undefined)
-        dsBody.asciiHeaderRecords = ds.asciiHeaderRecords;
-      if (ds.asciiDecimalSeparator !== undefined)
-        dsBody.asciiDecimalSeparator = ds.asciiDecimalSeparator;
-      if (ds.asciiThousandSeparator !== undefined)
-        dsBody.asciiThousandSeparator = ds.asciiThousandSeparator;
-      // usesUnicode: ODBC-only, on every version — see acceptsUsesUnicode().
-      if (ds.usesUnicode !== undefined && acceptsUsesUnicode(ds.type)) {
-        dsBody.usesUnicode = ds.usesUnicode;
-      }
-      if (ds.userName !== undefined) dsBody.userName = ds.userName;
-      if (ds.password !== undefined) dsBody.password = ds.password;
-      if (ds.query !== undefined) dsBody.query = ds.query;
-      if (ds.view !== undefined) dsBody.view = ds.view;
-      if (ds.subset !== undefined) dsBody.subset = ds.subset;
-      processBody.DataSource = dsBody;
-    } else {
-      processBody.DataSource = { Type: "None" };
-    }
+    processBody.DataSource = input.dataSource
+      ? encodeDataSource(input.dataSource, this.http.logger, input.name)
+      : { Type: "None" };
 
-    try {
-      const response = await this.http.request<{
-        value?: Array<{
-          LineNumber?: number;
-          Procedure?: string;
-          Message?: string;
-        }>;
-      }>("POST", path, { Process: processBody });
-      const errors = (response?.value ?? []).map((e) => ({
-        lineNumber: e.LineNumber,
-        procedure: e.Procedure,
-        message: e.Message ?? "",
-      }));
-      return { success: errors.length === 0, errors };
-    } catch (err) {
-      // Systemic transport/auth failures must propagate rather than be reported
-      // as a compile failure — an outage is not a broken process.
-      rethrowIfSystemic(err);
-      if (err instanceof TM1Error) {
-        return {
-          success: false,
-          errors: [{ message: err.details ?? err.message }],
-        };
-      }
-      throw err;
-    }
+    return toCompileResult(
+      this.http.request<RawCompileErrors>("POST", path, {
+        Process: processBody,
+      }),
+    );
   }
 }
 

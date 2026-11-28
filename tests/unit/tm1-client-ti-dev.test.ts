@@ -458,6 +458,26 @@ describe("TM1Client – TI Development Methods", () => {
         expect(body.DataSource).not.toHaveProperty("usesUnicode");
       },
     );
+
+    // check() used to drop it silently while updateDataSource() warned.
+    it("check() drops usesUnicode for a non-ODBC source and warns, as the PATCH does", async () => {
+      const warn = vi.mocked(mockLogger.warn);
+      warn.mockClear();
+      fetchSpy.mockResolvedValueOnce(mockResponse({ value: [] }));
+
+      await client.processes.check({
+        name: "ImportCSV",
+        dataSource: { type: "ASCII", usesUnicode: true },
+      });
+
+      const [, opts] = fetchSpy.mock.calls[0];
+      const body = JSON.parse(opts.body);
+      expect(body.Process.DataSource).toEqual({ Type: "ASCII" });
+      expect(warn).toHaveBeenCalledWith(
+        { processName: "ImportCSV", dataSourceType: "ASCII" },
+        expect.stringContaining("usesUnicode"),
+      );
+    });
   });
 
   // ── updateProcessParameters() ────────────────────────────────────────────
