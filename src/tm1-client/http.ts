@@ -398,7 +398,7 @@ export class TM1HttpClient {
           throw error;
         }
 
-        if (this.isNetworkError(error)) {
+        if (isNetworkErrorImpl(error)) {
           lastError = error;
           this.logger.error(
             { err: error, attempt, endpoint: path },
@@ -463,50 +463,15 @@ export class TM1HttpClient {
     opts: RequestOptions | undefined,
     onOk: (r: Response) => Promise<T>,
   ): Promise<T> {
-    const url = `${this.config.baseUrl}${this.profile.resolveApiPath(path)}`;
-    const effectiveTimeout = opts?.timeoutMs ?? this.config.requestTimeoutMs;
-    const cookie = await this.sessionManager.ensureSession();
-
-    const headers: Record<string, string> = {
-      Cookie: this.sessionManager.cookieHeader(cookie),
-      Accept: "*/*",
-      "User-Agent": USER_AGENT,
-      "TM1-SessionContext": USER_AGENT,
-      "TM1-Session-Context": USER_AGENT,
-    };
-
-    const response = await this.withReauth(
-      (c) => {
-        const hdrs = {
-          ...headers,
-          Cookie: this.sessionManager.cookieHeader(c),
-        };
-        return this.sendOnce(
-          url,
-          method,
-          hdrs,
-          undefined,
-          effectiveTimeout,
-          opts?.signal,
-          rawReader(onOk),
-        );
-      },
-      cookie,
+    // No network retry, as before this went through exchange().
+    return this.exchange(
+      method,
       path,
-      effectiveTimeout,
+      undefined,
+      { ...opts, retry: false },
+      (r) => (r.ok ? onOk(r) : this.throwHttpError(r, path)),
+      { Accept: "*/*" },
     );
-
-    if (!response.ok) {
-      throw this.classifyHttpError(
-        response.status,
-        path,
-        response.errorBody || undefined,
-      );
-    }
-    if (!isSafeHttpMethod(method)) {
-      tm1Events.emit("mutation", { method, path });
-    }
-    return response.value;
   }
 
   /**
@@ -523,43 +488,16 @@ export class TM1HttpClient {
     contentType: string = "application/octet-stream",
     opts?: RequestOptions,
   ): Promise<void> {
-    const url = `${this.config.baseUrl}${this.profile.resolveApiPath(path)}`;
-    const effectiveTimeout = opts?.timeoutMs ?? this.config.requestTimeoutMs;
-    const cookie = await this.sessionManager.ensureSession();
-
-    const response = await this.withReauth(
-      (c) =>
-        this.sendOnce(
-          url,
-          method,
-          {
-            Cookie: this.sessionManager.cookieHeader(c),
-            Accept: "application/json,*/*",
-            "Content-Type": contentType,
-            "User-Agent": USER_AGENT,
-            "TM1-SessionContext": USER_AGENT,
-            "TM1-Session-Context": USER_AGENT,
-          },
-          body,
-          effectiveTimeout,
-          opts?.signal,
-          rawReader(() => Promise.resolve(undefined)),
-        ),
-      cookie,
+    await this.exchange(
+      method,
       path,
-      effectiveTimeout,
+      body,
+      { ...opts, retry: false },
+      async (r) => {
+        if (!r.ok) await this.throwHttpError(r, path);
+      },
+      { Accept: "application/json,*/*", "Content-Type": contentType },
     );
-
-    if (!response.ok) {
-      throw this.classifyHttpError(
-        response.status,
-        path,
-        response.errorBody || undefined,
-      );
-    }
-    if (!isSafeHttpMethod(method)) {
-      tm1Events.emit("mutation", { method, path });
-    }
   }
 
   /**
@@ -623,49 +561,6 @@ export class TM1HttpClient {
     }
   }
 
-  /**
-   * Wraps a send function with cookie-refresh-on-401 and timeout→LOCK_TIMEOUT mapping.
-   * Used by requestRaw and requestBinary (which have no network-retry loop).
-   * On 401: calls sessionManager.authenticate() and retries once with the new cookie.
-   * The caller is responsible for obtaining the initial cookie via ensureSession().
-   */
-  private async withReauth<T>(
-    send: (cookie: string) => Promise<RawOutcome<T>>,
-    initialCookie: string,
-    path: string,
-    effectiveTimeout: number,
-  ): Promise<RawOutcome<T>> {
-    let response: RawOutcome<T>;
-    try {
-      response = await send(initialCookie);
-    } catch (err) {
-      if (isTimeoutError(err)) {
-        throw new TM1Error({
-          code: TM1ErrorCode.LOCK_TIMEOUT,
-          message: `Request to ${path} timed out after ${effectiveTimeout}ms`,
-          endpoint: path,
-        });
-      }
-      throw err;
-    }
-    if (response.status === 401) {
-      const newCookie = await this.sessionManager.authenticate(initialCookie);
-      try {
-        response = await send(newCookie);
-      } catch (err) {
-        if (isTimeoutError(err)) {
-          throw new TM1Error({
-            code: TM1ErrorCode.LOCK_TIMEOUT,
-            message: `Request to ${path} timed out after ${effectiveTimeout}ms`,
-            endpoint: path,
-          });
-        }
-        throw err;
-      }
-    }
-    return response;
-  }
-
   private async executeRequest<R>(
     url: string,
     method: string,
@@ -676,6 +571,8 @@ export class TM1HttpClient {
     read: (response: Response) => Promise<R>,
     extraHeaders?: Record<string, string>,
   ): Promise<R> {
+    const isWriteMethod =
+      method === "POST" || method === "PUT" || method === "PATCH";
     const headers: Record<string, string> = {
       Cookie: this.sessionManager.cookieHeader(cookie),
       Accept: "application/json",
@@ -683,21 +580,21 @@ export class TM1HttpClient {
       "User-Agent": USER_AGENT,
       "TM1-SessionContext": USER_AGENT,
       "TM1-Session-Context": USER_AGENT,
+      ...(body !== undefined || isWriteMethod
+        ? { "Content-Type": "application/json" }
+        : {}),
       ...extraHeaders,
     };
 
-    const isWriteMethod =
-      method === "POST" || method === "PUT" || method === "PATCH";
-    if (body !== undefined || isWriteMethod) {
-      headers["Content-Type"] = "application/json";
-    }
-
-    const serializedBody: string | undefined =
-      body !== undefined
-        ? JSON.stringify(body)
-        : isWriteMethod
-          ? ""
-          : undefined;
+    // Bytes (file uploads) go out as they are; anything else is JSON.
+    const serializedBody: string | Uint8Array | undefined =
+      body instanceof Uint8Array
+        ? body
+        : body !== undefined
+          ? JSON.stringify(body)
+          : isWriteMethod
+            ? ""
+            : undefined;
 
     return this.sendOnce(
       url,
@@ -737,33 +634,28 @@ export class TM1HttpClient {
       }
     }
 
+    return this.throwHttpError(response, endpoint, status);
+  }
+
+  /** Classify a failed response by its status and TM1's error text. */
+  private async throwHttpError(
+    response: Response,
+    endpoint: string,
+    status: number = response.status,
+  ): Promise<never> {
     let details: string | undefined;
-    let errorBody: string;
     try {
-      errorBody = await response.text();
+      const errorBody = await response.text();
       if (errorBody) {
-        const parsed: unknown = JSON.parse(errorBody);
-        details = odataErrorText(parsed) ?? errorBody;
+        details = odataErrorText(JSON.parse(errorBody)) ?? errorBody;
       }
     } catch {
       /* ignore parse errors */
     }
 
-    const error = this.classifyHttpError(status, endpoint, details);
+    const error = classifyHttpError(status, endpoint, details);
     this.logger.error({ endpoint, status, code: error.code }, error.message);
     throw error;
-  }
-
-  private classifyHttpError(
-    status: number,
-    endpoint: string,
-    details?: string,
-  ): TM1Error {
-    return classifyHttpError(status, endpoint, details);
-  }
-
-  private isNetworkError(error: unknown): boolean {
-    return isNetworkErrorImpl(error);
   }
 }
 
@@ -971,7 +863,7 @@ function errorCodeOf(value: unknown): string | undefined {
  * version could hand a whole object to a `string` field when `message` was an
  * object without `value`.
  */
-function odataErrorText(parsed: unknown): string | undefined {
+export function odataErrorText(parsed: unknown): string | undefined {
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const err = (parsed as { error?: unknown }).error;
   if (typeof err !== "object" || err === null) return undefined;
@@ -1004,24 +896,8 @@ function watchBody(response: Response, onChunk: () => void): Response {
 }
 
 /** What a raw/binary request read from its response inside the deadline. */
-type RawOutcome<T> =
-  | { ok: true; status: number; value: T }
-  | { ok: false; status: number; errorBody?: string };
 
 // 401 is left unread for the re-auth; an error body is best-effort.
-function rawReader<T>(onOk: (r: Response) => Promise<T>) {
-  return async (r: Response): Promise<RawOutcome<T>> => {
-    if (r.ok) return { ok: true, status: r.status, value: await onOk(r) };
-    if (r.status === 401) return { ok: false, status: 401 };
-    let errorBody = "";
-    try {
-      errorBody = await r.text();
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, status: r.status, errorBody };
-  };
-}
 
 function isTimeoutError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "TimeoutError";

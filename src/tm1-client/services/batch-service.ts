@@ -32,7 +32,7 @@
 //
 // See docs/ARCHITECTURE.md for the layering.
 import { TM1Error, TM1ErrorCode } from "../../types.js";
-import { classifyHttpError } from "../http.js";
+import { classifyHttpError, odataErrorText } from "../http.js";
 import type { TM1HttpClient } from "../http.js";
 import { rethrowIfSystemic } from "./fallback.js";
 
@@ -191,15 +191,8 @@ function extractErrorDetails(body: unknown): string | undefined {
   if (body === null || body === undefined) return undefined;
   if (typeof body === "string") return body || undefined;
   if (typeof body !== "object") return String(body);
-  const err = (body as { error?: unknown }).error;
-  if (err !== null && typeof err === "object") {
-    const message = (err as { message?: unknown }).message;
-    if (typeof message === "string") return message;
-    if (message !== null && typeof message === "object") {
-      const value = (message as { value?: unknown }).value;
-      if (typeof value === "string") return value;
-    }
-  }
+  const text = odataErrorText(body);
+  if (text !== undefined) return text;
   // Unrecognised shape — hand back the raw body text, as http.ts does.
   try {
     return JSON.stringify(body) || undefined;
