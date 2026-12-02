@@ -7,6 +7,7 @@
 import { TI_DATASOURCE_TYPES } from "../pro-parser.js";
 import { splitDimensionHierarchy, tm1NameEquals } from "../tm1-name.js";
 import type { DataSourceEntry } from "./dataFlow.js";
+import { joinContinuationLines } from "./tiParser.js";
 import { neutralizeLine } from "./tokens.js";
 import { ASSIGN_RE, buildProcessEnv } from "./variableEnv.js";
 
@@ -47,8 +48,8 @@ const FIELD_OF: Record<string, CodeDatasourceField> = {
 /**
  * The datasource assignments of one Prolog, or undefined when it has none.
  * Values resolve as the callgraph resolves them (literals, constant `|`
- * concatenation); a parameter, a computed value or differing assignments
- * leave `value` unset, and `expr` names every variant assigned. A
+ * concatenation); a parameter, a computed value, differing assignments or
+ * an assignment under IF or WHILE leave `value` unset, and `expr` names every variant assigned. A
  * parameter's default is not used: it says nothing about what a caller
  * passes.
  */
@@ -57,16 +58,27 @@ export function extractCodeDatasource(
   paramNames: string[],
 ): CodeDatasource | undefined {
   if (!/datasource/i.test(prolog)) return undefined;
-  const env = buildProcessEnv(prolog, paramNames);
+  // One statement per line, so `x =` with its value on the next line counts.
+  const lines = joinContinuationLines(
+    prolog.split("\n").map((l) => l.replace(/\r$/, "")),
+  );
+  const env = buildProcessEnv(lines.join("\n"), paramNames);
   const exprs = new Map<CodeDatasourceField, string[]>();
   const out: CodeDatasource = {};
-  for (const raw of prolog.split("\n")) {
-    const line = raw.replace(/\r$/, "");
-    if (neutralizeLine(line).trim() === "") continue;
+  // An assignment inside IF or WHILE may not run: the stored value stays
+  // possible, so the field has no single value.
+  const conditional = new Set<CodeDatasourceField>();
+  let depth = 0;
+  for (const line of lines) {
+    const code = neutralizeLine(line).trim();
+    if (code === "") continue;
+    if (/^(?:IF|WHILE)\s*\(/i.test(code)) depth++;
+    else if (/^END(?:IF)?\s*;/i.test(code)) depth = Math.max(0, depth - 1);
     const m = ASSIGN_RE.exec(line);
     if (!m || m[2]!.startsWith("=")) continue;
     const field = FIELD_OF[m[1]!.toLowerCase()];
     if (!field) continue;
+    if (depth > 0) conditional.add(field);
     const seen = exprs.get(field) ?? [];
     if (!seen.includes(m[2]!)) seen.push(m[2]!);
     exprs.set(field, seen);
@@ -74,7 +86,9 @@ export function extractCodeDatasource(
     out[field] = {
       variable: m[1]!,
       expr: seen.join(" / "),
-      ...(b?.kind === "literal" ? { value: b.value } : {}),
+      ...(b?.kind === "literal" && !conditional.has(field)
+        ? { value: b.value }
+        : {}),
     };
   }
   return Object.keys(out).length > 0 ? out : undefined;

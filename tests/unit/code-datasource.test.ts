@@ -185,4 +185,54 @@ describe("datasource set in the Prolog", () => {
       datasourceSetInCode: true,
     });
   });
+
+  it("reads an assignment whose value sits on the next line", () => {
+    const { effective, unresolved } = apply(
+      "DataSourceType =\n  'VIEW';\nDatasourceNameForServer =\n  'Sales' |\n  '_Plan';\nDatasourceCubeview = 'v';",
+    );
+    expect(effective[0]).toMatchObject({
+      type: "TM1CubeView",
+      sourceName: "Sales_Plan",
+    });
+    expect(unresolved).toEqual([]);
+  });
+
+  it("an assignment under IF keeps the stored cube possible, for either trace", () => {
+    const stored: DataSourceEntry = {
+      name: "P",
+      type: "TM1CubeView",
+      sourceName: "StoredCube",
+      view: "v",
+    };
+    const cd = extractCodeDatasource(
+      "IF(pOther = 1);\n  DatasourceNameForServer = 'OtherCube';\nENDIF;",
+      ["pOther"],
+    )!;
+    for (const cube of ["StoredCube", "OtherCube"]) {
+      const { effective, unresolved } = applyCodeDatasources(
+        [stored],
+        new Map([["p", cd]]),
+        { cube },
+      );
+      expect(effective[0].sourceName).toBeUndefined();
+      expect(unresolved).toEqual([
+        {
+          process: "P",
+          variable: "DatasourceNameForServer",
+          expr: "'OtherCube'",
+        },
+      ]);
+    }
+  });
+
+  it("an assignment after ENDIF is certain again", () => {
+    const { effective } = apply(
+      "IF(pX = 1);\n  sTmp = 'a';\nENDIF;\nDataSourceType = 'VIEW';\nDatasourceNameForServer = 'Sales';",
+      ["pX"],
+    );
+    expect(effective[0]).toMatchObject({
+      type: "TM1CubeView",
+      sourceName: "Sales",
+    });
+  });
 });
