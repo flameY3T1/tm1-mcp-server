@@ -111,12 +111,13 @@ export function joinContinuationLines(lines: string[]): string[] {
     // Detect trailing operator that requires a RHS on the next line.
     // Ignores comparison/logical operators that could end a sub-expression
     // (==, <>, <=, >=, !=) and lone `<` / `>`.
-    const noComment = trimmed.replace(/#.*$/, "").trim();
+    // No comment stripping: TI knows `#` only at the start of a line (TM1
+    // rejects `x = 1; # note`), so a `#` here sits inside a string literal.
     const endsWithContinuingOp =
       // bare `=` (not `==`, not `<=`, not `>=`, not `<>`, not `!=`)
-      /(?:^|[^=<>!])=\s*$/.test(noComment) ||
+      /(?:^|[^=<>!])=\s*$/.test(trimmed) ||
       // string-concat / arithmetic / logical with no RHS yet
-      /[|+*/&,]\s*$/.test(noComment);
+      /[|+*/&,]\s*$/.test(trimmed);
 
     if (!inStr && depth === 0 && !endsWithContinuingOp) {
       result[pendingIdx] = pendingContent;
