@@ -528,11 +528,13 @@ export class ElementService {
     );
     const problems: string[] = [];
     for (const r of shapes) {
+      const c = risky[Number(r.id.slice(1))]!;
+      // Unchecked is not safe: a read that failed refuses the write.
       if (!r.ok) {
         rethrowIfSystemic(r.error);
+        problems.push(`'${c.name}' could not be checked (${r.error.message})`);
         continue;
       }
-      const c = risky[Number(r.id.slice(1))]!;
       const body = r.body as {
         Parents?: Array<{ Name: string }>;
         Components?: Array<{ Name: string }>;
@@ -583,10 +585,8 @@ export class ElementService {
     );
     const out: BulkUpsertPlan["childrenReplaced"] = [];
     for (const r of now) {
-      if (!r.ok) {
-        rethrowIfSystemic(r.error);
-        continue;
-      }
+      // A plan with a gap would read as "nothing replaced".
+      if (!r.ok) throw r.error;
       const el = targets[Number(r.id.slice(1))]!;
       const old = (
         (r.body as { value?: Array<{ Name: string }> }).value ?? []
@@ -632,6 +632,21 @@ export class ElementService {
       if (!firstOf.has(k)) firstOf.set(k, i);
     });
     const firsts = [...firstOf.values()];
+    // A repeated name ends as its last entry, with the components of its last
+    // entry that has any: one write per name, as v12 runs a $batch in no order.
+    const lastOf = new Map<string, number>();
+    const kidsAt = new Map<string, number>();
+    keys.forEach((k, i) => {
+      lastOf.set(k, i);
+      if (
+        elements[i]!.type === "Consolidated" &&
+        elements[i]!.components?.length
+      )
+        kidsAt.set(k, i);
+    });
+    const ownsKids = (i: number): boolean =>
+      kidsAt.get(keys[i]!) === i &&
+      elements[lastOf.get(keys[i]!)!]!.type === "Consolidated";
     const post = (idx: number[]) =>
       this.http.request<unknown>(
         "POST",
@@ -662,16 +677,13 @@ export class ElementService {
       }
     }
 
-    // Prior type per list index: a name on the server keeps its type, a
-    // repeat of a name this call creates takes its first occurrence's.
+    // Prior type per name: a name on the server keeps its type, a name this
+    // call creates gets its first occurrence's.
     const changes: Array<{ i: number; from: string }> = [];
-    keys.forEach((k, i) => {
-      const from =
-        present?.get(k) ??
-        (firstOf.get(k) === i ? undefined : elements[firstOf.get(k)!]!.type);
-      if (from !== undefined && from !== elements[i]!.type)
-        changes.push({ i, from });
-    });
+    for (const [k, i] of lastOf) {
+      const from = present?.get(k) ?? elements[firstOf.get(k)!]!.type;
+      if (from !== elements[i]!.type) changes.push({ i, from });
+    }
     const typeChanges = changes.map(({ i, from }) => ({
       name: elements[i]!.name,
       from,
@@ -698,7 +710,7 @@ export class ElementService {
           typeChanges,
           childrenReplaced: await this.childrenReplaced(
             baseUrl,
-            elements,
+            elements.filter((_, i) => ownsKids(i)),
             present!,
           ),
         },
@@ -732,18 +744,13 @@ export class ElementService {
     // an upsert that omits components leaves existing children intact.
     const components: BatchRequest[] = [];
     for (const [i, el] of elements.entries()) {
-      if (
-        el.type !== "Consolidated" ||
-        !el.components ||
-        el.components.length === 0
-      )
-        continue;
+      if (!ownsKids(i)) continue;
       components.push({
         id: idOf(i),
         method: "PATCH",
         path: `${baseUrl}('${odataKey(el.name)}')`,
         body: {
-          Components: el.components.map((c) => ({
+          Components: el.components!.map((c) => ({
             "@odata.id": `${hierarchyKey(dimensionName, hierarchyName)}/Elements('${odataKey(c.name)}')`,
             Weight: c.weight,
           })),
@@ -764,8 +771,8 @@ export class ElementService {
     const edges: BatchRequest[] = [];
     const edgeOwner: number[] = [];
     for (const [i, el] of elements.entries()) {
-      if (el.type !== "Consolidated" || !el.components) continue;
-      for (const c of el.components) {
+      if (!ownsKids(i)) continue;
+      for (const c of el.components!) {
         if (c.weight === undefined || c.weight === 1) continue;
         edges.push({
           id: `e${edgeOwner.length}`,

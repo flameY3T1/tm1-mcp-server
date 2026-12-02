@@ -529,6 +529,130 @@ describe("ElementService.bulkUpsert — type changes checked before writing", ()
       { name: "Mid", removed: ["Leaf2"], added: [] },
     ]);
   });
+
+  for (const status of [403, 500]) {
+    it(`a check read that fails with ${status} refuses the change`, async () => {
+      const { svc, posts, batches } = makeService({
+        existing,
+        onSub: (r) =>
+          r.method === "GET"
+            ? { id: r.id, status, body: { error: { message: "no read" } } }
+            : undefined,
+      });
+      const err = await svc
+        .bulkUpsert("Dim", "Dim", [
+          { name: "New", type: "Numeric" },
+          { name: "Mid", type: "Numeric" },
+        ])
+        .catch((e) => e);
+      expect((err as TM1Error).message).toContain(
+        "'Mid' could not be checked (no read)",
+      );
+      // Only the atomic POST that TM1 refused whole.
+      expect(posts).toHaveLength(1);
+      expect(writes(batches)).toEqual([]);
+    });
+  }
+
+  it("a dry run fails when it cannot read the children it would replace", async () => {
+    const { svc } = makeService({
+      existing,
+      onSub: (r) =>
+        r.method === "GET" && r.url.includes("/Components")
+          ? { id: r.id, status: 403, body: { error: { message: "no read" } } }
+          : onSub(r),
+    });
+    await expect(
+      svc.bulkUpsert(
+        "Dim",
+        "Dim",
+        [
+          {
+            name: "Mid",
+            type: "Consolidated",
+            components: [{ name: "Leaf", weight: 1 }],
+          },
+        ],
+        { dryRun: true },
+      ),
+    ).rejects.toThrow("no read");
+  });
+});
+
+describe("ElementService.bulkUpsert — a repeated name ends as its last entry", () => {
+  const TRIPLE: ElementCreate[] = [
+    { name: "A", type: "Numeric" },
+    { name: "a", type: "String" },
+    { name: "A", type: "Numeric" },
+  ];
+  const typePatches = (b: SubRequest[][]) =>
+    b
+      .flat()
+      .filter((r) => r.method === "PATCH" && "Type" in (r.body as object));
+
+  it("for a new name: no type change, the dry run agrees", async () => {
+    const write = makeService();
+    expect(
+      (await write.svc.bulkUpsert("Dim", "Dim", TRIPLE)).typeChanges,
+    ).toEqual([]);
+    expect(write.posts).toEqual([[{ Name: "A", Type: "Numeric" }]]);
+    expect(typePatches(write.batches)).toEqual([]);
+    const dry = makeService();
+    const res = await dry.svc.bulkUpsert("Dim", "Dim", TRIPLE, {
+      dryRun: true,
+    });
+    expect(res.plan?.typeChanges).toEqual([]);
+  });
+
+  it("for an existing name: no type change; a differing last entry wins", async () => {
+    const same = makeService({ existing: { A: "Numeric" } });
+    expect(
+      (await same.svc.bulkUpsert("Dim", "Dim", TRIPLE)).typeChanges,
+    ).toEqual([]);
+    expect(typePatches(same.batches)).toEqual([]);
+
+    const last = makeService({ existing: { A: "String" } });
+    const { typeChanges } = await last.svc.bulkUpsert("Dim", "Dim", TRIPLE);
+    expect(typeChanges).toEqual([{ name: "A", from: "String", to: "Numeric" }]);
+    expect(typePatches(last.batches).map((r) => r.body)).toEqual([
+      { Type: "Numeric" },
+    ]);
+  });
+
+  it("sends one Components write per name, from its last entry with components", async () => {
+    const { svc, batches } = makeService();
+    await svc.bulkUpsert("Dim", "Dim", [
+      { name: "L1", type: "Numeric" },
+      { name: "L2", type: "Numeric" },
+      {
+        name: "C",
+        type: "Consolidated",
+        components: [{ name: "L1", weight: 1 }],
+      },
+      {
+        name: "C",
+        type: "Consolidated",
+        components: [{ name: "L2", weight: 2 }],
+      },
+      { name: "C", type: "Consolidated" },
+    ]);
+    const flat = batches.flat();
+    expect(flat.filter(isComponentsPatch).map((r) => r.body)).toEqual([
+      {
+        Components: [
+          {
+            "@odata.id": "Dimensions('Dim')/Hierarchies('Dim')/Elements('L2')",
+            Weight: 2,
+          },
+        ],
+      },
+    ]);
+    expect(
+      flat.filter((r) => r.url.includes("/Edges(")).map((r) => r.url),
+    ).toEqual([
+      "Dimensions('Dim')/Hierarchies('Dim')/Edges(ParentName='C',ComponentName='L2')",
+    ]);
+  });
 });
 
 describe("ElementService.bulkUpsert — no $batch", () => {

@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tm1_bulk_upsert_elements` writes a repeated name once, as its last entry.** Every entry of a
+  repeated name got its own type change and its own Components write, sent in one `$batch` that v12
+  runs in any order, so the name could end with an earlier entry's type or children. A repeated
+  name now ends with the type of its last entry and the components of its last entry that lists
+  any.
 - **`tm1_bulk_upsert_elements` keeps the list order on v12, and creates far faster.** It created
   elements in one `$batch`, which v11 runs in payload order and v12 in any order (measured on 12.5:
   8 leaves and a total came out as `e4 e6 e2 … Total e8`). The order TM1 keeps is the element
