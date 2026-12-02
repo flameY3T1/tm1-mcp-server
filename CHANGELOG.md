@@ -151,6 +151,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported with `parseError`, no branches or nesting, and no lint findings. TI knows `#` only at
   the start of a line (11.8 and 12.5 both refuse `x = 1; # note`).
 
+### Security
+
+- `cross-spawn` raised to 7.1.2 in `npm-shrinkwrap.json` (GHSA-ghv9-86vm-4v8m, command injection on
+  Windows when spawning batch files). It comes in through the MCP SDK, which uses it only in its
+  stdio client; this server never spawns a process with it. 7.0.0 ships 7.0.6 pinned by its
+  shrinkwrap, so only a new release clears the alert.
+
 ## [7.0.0] - 2026-11-18
 
 ### Changed
