@@ -71,6 +71,17 @@ export function formatTm1ErrorResult(err: unknown): McpToolResult {
   };
 }
 
+function maskStrings(value: unknown): unknown {
+  if (typeof value === "string") return maskSecretValues(value);
+  if (Array.isArray(value)) return value.map(maskStrings);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, maskStrings(v)]),
+    );
+  }
+  return value;
+}
+
 // Re-shape an isError result that came back from a tool's own try/catch.
 // Returns the original result unchanged when it's not safe to rewrite
 // (no content, non-text content, etc.) so we never mangle good data.
@@ -101,13 +112,16 @@ export function normalizeErrorResult(result: McpToolResult): McpToolResult {
     // Already JSON. Add hint if missing; preserve any extra fields the tool
     // attached (e.g. upsert_process attaches partialApply/failedStep).
     const code = (parsed.code as string | undefined) ?? DEFAULT_CODE;
+    // TM1 quotes source text in a syntax error, so a tool's own error payload
+    // gets the same net as a thrown error. `hint` is our own text and stays.
+    const masked = maskStrings(parsed) as Record<string, unknown>;
     const enriched = {
-      ...parsed,
+      ...masked,
       code,
       // Payload fields are preserved via the spread — falling back to `raw`
       // here would duplicate the entire JSON body inside `message`.
       message:
-        (parsed.message as string | undefined) ??
+        (masked.message as string | undefined) ??
         "Tool reported an error — see the payload fields for detail.",
       hint: (parsed.hint as string | undefined) ?? hintForCode(code),
     };
@@ -119,11 +133,11 @@ export function normalizeErrorResult(result: McpToolResult): McpToolResult {
 
   // Plain-text error body — wrap into uniform shape.
   const stripped = raw.replace(/^TM1 error:\s*/i, "");
-  const payload: UniformErrorPayload = {
+  const payload = sanitize({
     code: DEFAULT_CODE,
     message: stripped,
     hint: hintForCode(DEFAULT_CODE),
-  };
+  });
   return {
     isError: true,
     content: [{ type: "text", text: JSON.stringify(payload) }],

@@ -120,6 +120,34 @@ describe("normalizeErrorResult", () => {
     expect(payload.hint).toBeTruthy();
   });
 
+  it("masks credentials in a tool's own error payload, nested and plain", () => {
+    const json = parsePayload(
+      normalizeErrorResult({
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              code: "VALIDATION_ERROR",
+              message: "check failed: password=zzGeheim41",
+              hint: "keep me",
+              errors: [{ lineNumber: 1, message: "before: 'PWD=zzGeheim43" }],
+            }),
+          },
+        ],
+      }),
+    );
+    expect(JSON.stringify(json)).not.toContain("zzGeheim");
+    expect(json.code).toBe("VALIDATION_ERROR");
+    expect(json.hint).toBe("keep me");
+
+    const plain = normalizeErrorResult({
+      isError: true,
+      content: [{ type: "text", text: "ODBC failed: PWD=zzGeheim45" }],
+    });
+    expect(JSON.stringify(plain)).not.toContain("zzGeheim");
+  });
+
   it("returns the result untouched when content is missing or non-text", () => {
     const empty = { isError: true, content: [] };
     expect(normalizeErrorResult(empty)).toEqual(empty);

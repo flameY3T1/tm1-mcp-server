@@ -133,6 +133,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such a list and name the variable. Gaps stay valid: a column set to Ignore carries no variable.
   The input schemas for parameters, variables and data sources are now derived from one definition;
   `tm1_check_process_code` and the git import also refuse position 0, which TM1 answers with 400.
+- **A credential in a tool's own error result is masked.** TM1 quotes the source text in a syntax
+  error, so `tm1_check_process_code` and the import preflights returned a line such as
+  `'PWD=…'` as written. Errors a tool throws were masked already; the ones it returns now pass the
+  same net. Checked on 11.8 and 12.5.
 - **`tm1_audit_complexity` reads a tab with a `#` inside a continued string.** `sP = 'a#' |` with
   the rest on the next line was read as two statements, so the whole tab failed to parse: it was
   reported with `parseError`, no branches or nesting, and no lint findings. TI knows `#` only at
