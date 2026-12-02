@@ -103,6 +103,17 @@ describe("TM1HttpClient, cancellable request", () => {
     ]);
   });
 
+  it("keeps retry:false for the polls: a failed poll is not sent again", async () => {
+    const { client, calls } = setup(11, (c) => {
+      if (c.method === "POST") return accepted();
+      if (c.method === "DELETE") return new Response(null, { status: 204 });
+      throw new TypeError("fetch failed");
+    });
+    await expect(run(client, { retry: false })).rejects.toBeDefined();
+    await flush();
+    expect(calls.filter((c) => c.method === "GET")).toHaveLength(1);
+  });
+
   it("finds the handle behind a Location relative to a nested request path", async () => {
     // A view's tm1.Execute answers `../../_async('<id>')`; taking the header as
     // a path below /api/v1/ gave a 404 on every view read (found live).

@@ -235,6 +235,7 @@ export class TM1HttpClient {
               Math.max(timeoutMs - (Date.now() - started), CANCEL_TIMEOUT_MS),
             ),
             ...(opts.signal ? { signal: opts.signal } : {}),
+            ...(opts.retry === false ? { retry: false } : {}),
           },
           async (r) => {
             if (r.status === 202) return { pending: true };
