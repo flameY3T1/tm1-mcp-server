@@ -35,16 +35,22 @@ for (const t of scanTools(toolsDir)) {
 const sorted = [...groups.entries()].sort();
 
 /** Full list: every tool with its first description sentence, grouped. */
+// First sentence of a description, at most `max` characters. A period after
+// "e.g"/"i.e" does not end the sentence, and a long one is cut at a word.
+function firstSentenceOf(desc, max = 160) {
+  const sentence = desc.split(/(?<!\b(?:e\.g|i\.e))\. /)[0].trim();
+  if (sentence.length <= max) return sentence;
+  const cut = sentence.slice(0, max - 1);
+  return cut.slice(0, cut.lastIndexOf(" ")).replace(/[\s,;:(—-]+$/, "") + "…";
+}
+
 function render(headingLevel = "#") {
   const lines = [];
   lines.push(`${headingLevel} Tools (${total})`, "");
   for (const [group, tools] of sorted) {
     lines.push(`${headingLevel}# ${group} (${tools.length})`, "");
     for (const t of tools.sort((a, b) => a.name.localeCompare(b.name))) {
-      // .trim(): the 160-char slice can land mid-space, and a trailing space
-      // would make the generated file fail `prettier --check`.
-      const firstSentence = t.desc.split(". ")[0].slice(0, 160).trim();
-      lines.push(`- \`${t.name}\` — ${firstSentence}`);
+      lines.push(`- \`${t.name}\` — ${firstSentenceOf(t.desc)}`);
     }
     lines.push("");
   }
