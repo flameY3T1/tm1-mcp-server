@@ -309,6 +309,19 @@ describe("FileService, applications container", () => {
       expect(calls.at(-1)).toBe(`DELETE ${FILES}/Contents('a.csv')`);
     });
 
+    it("refuses a v12 delete when the answer does not say file or folder", async () => {
+      const http = {
+        version: 12,
+        request: vi.fn(async (method: string) =>
+          method === "GET" ? { Name: "imports" } : undefined,
+        ),
+      } as unknown as TM1HttpClient;
+      await expect(new FileService(http).delete("imports")).rejects.toThrow(
+        /did not say whether 'imports' is a file or a folder/,
+      );
+      expect(http.request).toHaveBeenCalledTimes(1);
+    });
+
     it("addresses Blobs directly on v11, without asking Files first", async () => {
       const { svc, calls } = filesService(11);
       await svc.delete("old.csv");

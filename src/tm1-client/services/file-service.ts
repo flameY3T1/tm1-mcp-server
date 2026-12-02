@@ -412,12 +412,22 @@ export class FileService {
     }
     // v12 `Files` nests, and DELETE on a folder there removes its content
     // too (measured 2026-11-18).
-    // shortcut: a folder is recognised by @odata.type in this answer (seen on 12.5.9); a build that leaves it out gets the plain DELETE again — then list the parent instead.
+    // A folder is recognised by @odata.type in this answer (seen on 12.5.9).
+    // shortcut: no answer can stop an entry added between this check and the DELETE; TM1 has no conditional folder DELETE.
     const target = await this.http.request<{ "@odata.type"?: string }>(
       "GET",
       `${url}?$select=Name`,
     );
-    if (target?.["@odata.type"]?.endsWith(".Folder")) {
+    const odataType = target?.["@odata.type"];
+    if (odataType === undefined) {
+      // Without the type a folder cannot be told from a file: refuse.
+      throw new TM1Error({
+        code: TM1ErrorCode.UNSUPPORTED_OPERATION,
+        message: `TM1 did not say whether '${parts[parts.length - 1]}' is a file or a folder — refusing to delete it, because a folder takes its content with it`,
+        endpoint: url,
+      });
+    }
+    if (odataType.endsWith(".Folder")) {
       const count = (await this.childrenOf(url)).length;
       if (count > 0) {
         throw this.filledFolder(parts[parts.length - 1]!, count, url);

@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tm1_delete_file` refuses a v12 entry it cannot tell from a folder.** It recognises a folder by the
+  `@odata.type` in TM1's answer; an answer without it was deleted at once, and a folder with it
+  everything inside. Such an entry is now refused. An entry added to a folder between the emptiness
+  check and the delete is still deleted with it: TM1 has no conditional folder delete.
 - **`tm1_bulk_upsert_elements` writes a repeated name once, as its last entry.** Every entry of a
   repeated name got its own type change and its own Components write, sent in one `$batch` that v12
   runs in any order, so the name could end with an earlier entry's type or children. A repeated
