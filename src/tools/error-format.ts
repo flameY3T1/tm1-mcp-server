@@ -9,7 +9,7 @@
 // uniform shape, parsing existing JSON when present and falling back to
 // treating plain-text bodies as TM1_ERROR messages.
 import { TM1Error, TM1ErrorCode, hintForCode } from "../types.js";
-import { maskSecretValues } from "../lib/mask-secrets.js";
+import { maskSecretValues, maskSecretValuesDeep } from "../lib/mask-secrets.js";
 
 interface UniformErrorPayload {
   // eslint-disable-next-line @typescript-eslint/no-redundant-type-constituents -- TM1ErrorCode | string is intentional: documents known codes while accepting arbitrary strings for forward-compat
@@ -71,17 +71,6 @@ export function formatTm1ErrorResult(err: unknown): McpToolResult {
   };
 }
 
-function maskStrings(value: unknown): unknown {
-  if (typeof value === "string") return maskSecretValues(value);
-  if (Array.isArray(value)) return value.map(maskStrings);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, maskStrings(v)]),
-    );
-  }
-  return value;
-}
-
 // Re-shape an isError result that came back from a tool's own try/catch.
 // Returns the original result unchanged when it's not safe to rewrite
 // (no content, non-text content, etc.) so we never mangle good data.
@@ -114,7 +103,7 @@ export function normalizeErrorResult(result: McpToolResult): McpToolResult {
     const code = (parsed.code as string | undefined) ?? DEFAULT_CODE;
     // TM1 quotes source text in a syntax error, so a tool's own error payload
     // gets the same net as a thrown error. `hint` is our own text and stays.
-    const masked = maskStrings(parsed) as Record<string, unknown>;
+    const masked = maskSecretValuesDeep(parsed) as Record<string, unknown>;
     const enriched = {
       ...masked,
       code,

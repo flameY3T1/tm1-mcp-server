@@ -98,6 +98,20 @@ export function maskCode(code: string): string {
   return code.split("\n").map(maskCodeLine).join("\n");
 }
 
+// Deep-mask every string inside a JSON-ish value with maskSecretValues: the
+// value-based sibling of maskSecretsDeep, for payloads (a tool's own error
+// result) whose credentials sit inside free text, not under a telling key.
+export function maskSecretValuesDeep(value: unknown): unknown {
+  if (typeof value === "string") return maskSecretValues(value);
+  if (Array.isArray(value)) return value.map(maskSecretValuesDeep);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, maskSecretValuesDeep(v)]),
+    );
+  }
+  return value;
+}
+
 // Deep-mask an arbitrary JSON-ish value: any object entry whose KEY name looks
 // like a credential (isSecretName) has its value replaced with MASK; primitives
 // stay as-is and nested objects/arrays are walked recursively. Used to sanitize
