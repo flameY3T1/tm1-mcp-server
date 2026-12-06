@@ -41,6 +41,7 @@ function harness(
     updateDataSource: rec("updateDataSource"),
     updateSecurityAccess: rec("updateSecurityAccess"),
     updateDeployMeta: rec("updateDeployMeta"),
+    update: rec("update"),
     check: async () => ({ ok: true, errors: [] }),
     getVariableLayout: async () => ({
       variables: [],
@@ -78,9 +79,11 @@ describe("tm1_upsert_process", () => {
       variables: [],
       mode: "update",
     });
-    expect(h.of("updateVariables")).toEqual([
-      ["updateVariables", "Load.Sales", [], undefined],
-    ]);
+    expect(h.of("update")).toHaveLength(1);
+    expect(h.of("update")[0]?.[2]).toMatchObject({
+      variables: [],
+      variablesUIData: undefined,
+    });
     expect(out.appliedSteps).toContain("updateProcessVariables");
   });
 
@@ -92,7 +95,9 @@ describe("tm1_upsert_process", () => {
       variablesUIData: [IGNORED, NORMAL],
       mode: "update",
     });
-    expect(h.of("updateVariables")[0]?.[3]).toEqual([IGNORED, NORMAL]);
+    expect(h.of("update")[0]?.[2]).toMatchObject({
+      variablesUIData: [IGNORED, NORMAL],
+    });
   });
 
   it("warns when the kept column layout no longer fits the new variables", async () => {
@@ -137,9 +142,13 @@ describe("imports apply empty lists and a None source", () => {
       mode: "update",
       preflight: false,
     });
-    expect(h.of("updateParameters")[0]?.[2]).toEqual([]);
-    expect(h.of("updateVariables")[0]?.[2]).toEqual([]);
-    expect(h.of("updateDataSource")[0]?.[2]).toMatchObject({ type: "None" });
+    // One write carrying every part, so TM1 applies it whole or not at all.
+    expect(h.calls.map((c) => c[0])).toEqual(["update"]);
+    expect(h.of("update")[0]?.[2]).toMatchObject({
+      parameters: [],
+      variables: [],
+      dataSource: { type: "None" },
+    });
   });
 
   it("tm1_import_pro_file", async () => {
@@ -156,9 +165,13 @@ describe("imports apply empty lists and a None source", () => {
       mode: "update",
       preflight: false,
     });
-    expect(h.of("updateParameters")[0]?.[2]).toEqual([]);
-    expect(h.of("updateVariables")[0]?.[2]).toEqual([]);
-    expect(h.of("updateDataSource")[0]?.[2]).toMatchObject({ type: "None" });
+    // One write carrying every part, so TM1 applies it whole or not at all.
+    expect(h.calls.map((c) => c[0])).toEqual(["update"]);
+    expect(h.of("update")[0]?.[2]).toMatchObject({
+      parameters: [],
+      variables: [],
+      dataSource: { type: "None" },
+    });
   });
 });
 
@@ -178,15 +191,12 @@ describe("tm1_import_pro_file carries the footer and the column layout", () => {
       mode: "create",
       preflight: false,
     });
-    expect(h.of("create")).toHaveLength(1);
-    expect(h.of("updateVariables")[0]?.[3]).toEqual([]);
-    expect(h.of("updateDeployMeta")).toEqual([
-      [
-        "updateDeployMeta",
-        "Load.Sales",
-        { uiData: "", hasSecurityAccess: false },
-      ],
-    ]);
+    expect(h.calls.map((c) => c[0])).toEqual(["create", "update"]);
+    expect(h.of("update")[0]?.[2]).toMatchObject({
+      variablesUIData: [],
+      uiData: "",
+      hasSecurityAccess: false,
+    });
   });
 
   it("leaves both alone when the file has neither", async () => {
@@ -196,7 +206,9 @@ describe("tm1_import_pro_file carries the footer and the column layout", () => {
       mode: "update",
       preflight: false,
     });
-    expect(h.of("updateVariables")[0]?.[3]).toBeUndefined();
-    expect(h.of("updateDeployMeta")).toEqual([]);
+    const parts = h.of("update")[0]?.[2] as Record<string, unknown>;
+    expect(parts.variablesUIData).toBeUndefined();
+    expect(parts.uiData).toBeUndefined();
+    expect(parts.hasSecurityAccess).toBeUndefined();
   });
 });

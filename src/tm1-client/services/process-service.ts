@@ -156,6 +156,18 @@ export interface ProcessVariableLayout {
   variablesUIData?: string[];
 }
 
+/** Parts of a process to write. An undefined part keeps the server's value. */
+export interface ProcessUpdate {
+  /** Tabs to replace, or a native `#region` blob that replaces all four. */
+  code?: Partial<ProcessCode> | string | undefined;
+  parameters?: ProcessParameter[] | undefined;
+  variables?: ProcessVariable[] | undefined;
+  variablesUIData?: string[] | undefined;
+  dataSource?: DataSource | undefined;
+  uiData?: string | undefined;
+  hasSecurityAccess?: boolean | undefined;
+}
+
 export interface ProcessListOpts extends NameFilterOpts {
   /** Set to slice server-side. Only legal when every active filter is in NameFilterOpts. */
   page?: PageOpts;
@@ -600,13 +612,59 @@ export class ProcessService {
       uiData?: string | undefined;
     },
   ): Promise<void> {
-    const path = `${processUrl(processName)}`;
-    await this.http.request<void>("PATCH", path, {
-      ...(meta.hasSecurityAccess !== undefined
-        ? { HasSecurityAccess: meta.hasSecurityAccess }
-        : {}),
-      ...(meta.uiData !== undefined ? { UIData: meta.uiData } : {}),
-    });
+    await this.update(processName, meta);
+  }
+
+  /**
+   * Write any parts of a process in ONE PATCH. TM1 applies it whole or not at
+   * all: a rejected PATCH leaves code, parameters and variables as they were
+   * (measured on 11.8 and 12.5, 2026-12-06), where one PATCH per part left the
+   * earlier parts written.
+   */
+  async update(processName: string, u: ProcessUpdate): Promise<void> {
+    const body: Record<string, unknown> = {};
+    if (typeof u.code === "string") body.Code = u.code;
+    else if (u.code) {
+      if (u.code.prolog !== undefined) body.PrologProcedure = u.code.prolog;
+      if (u.code.metadata !== undefined)
+        body.MetadataProcedure = u.code.metadata;
+      if (u.code.data !== undefined) body.DataProcedure = u.code.data;
+      if (u.code.epilog !== undefined) body.EpilogProcedure = u.code.epilog;
+    }
+    if (u.parameters !== undefined)
+      body.Parameters = u.parameters.map(encodeParameter);
+    if (u.variables !== undefined) {
+      // TM1 rejects these exact names (case matters) with "Invalid variable
+      // name supplied" and does not say which one (11.8, 12.5 and SaaS 12.6,
+      // measured 2026-10-15). Architect-era .pro files such as Bedrock's
+      // cube.data.import declare them; name them here instead.
+      const reserved = u.variables
+        .map((v) => v.name)
+        .filter((n) => RESERVED_VARIABLE_NAMES.has(n));
+      if (reserved.length > 0) {
+        throw new TM1Error({
+          code: TM1ErrorCode.VALIDATION_ERROR,
+          message: `Variable name(s) ${reserved.join(", ")} are reserved by TM1 and cannot be set over REST. Remove them from the variables list.`,
+        });
+      }
+      body.Variables = u.variables.map(encodeVariable);
+    }
+    // Patching Variables alone leaves whatever VariablesUIData the process
+    // already has (measured on 12.5), which is right for an edit that keeps the
+    // column layout and wrong for one that changes it — hence the explicit
+    // part for callers that carry the source layout (git/.pro import).
+    if (u.variablesUIData !== undefined)
+      body.VariablesUIData = u.variablesUIData;
+    if (u.dataSource !== undefined)
+      body.DataSource = encodeDataSource(
+        u.dataSource,
+        this.http.logger,
+        processName,
+      );
+    if (u.uiData !== undefined) body.UIData = u.uiData;
+    if (u.hasSecurityAccess !== undefined)
+      body.HasSecurityAccess = u.hasSecurityAccess;
+    await this.http.request<void>("PATCH", processUrl(processName), body);
   }
 
   /**
@@ -836,14 +894,7 @@ export class ProcessService {
     processName: string,
     code: Partial<ProcessCode>,
   ): Promise<void> {
-    const path = `${processUrl(processName)}`;
-    const body: Record<string, string> = {};
-    if (code.prolog !== undefined) body.PrologProcedure = code.prolog;
-    if (code.metadata !== undefined) body.MetadataProcedure = code.metadata;
-    if (code.data !== undefined) body.DataProcedure = code.data;
-    if (code.epilog !== undefined) body.EpilogProcedure = code.epilog;
-
-    await this.http.request<void>("PATCH", path, body);
+    await this.update(processName, { code });
   }
 
   /**
@@ -864,8 +915,7 @@ export class ProcessService {
    * only write path.
    */
   async updateCodeBlob(processName: string, blob: string): Promise<void> {
-    const path = `${processUrl(processName)}`;
-    await this.http.request<void>("PATCH", path, { Code: blob });
+    await this.update(processName, { code: blob });
   }
 
   /**
@@ -876,10 +926,7 @@ export class ProcessService {
     processName: string,
     hasSecurityAccess: boolean,
   ): Promise<void> {
-    const path = `${processUrl(processName)}`;
-    await this.http.request<void>("PATCH", path, {
-      HasSecurityAccess: hasSecurityAccess,
-    });
+    await this.update(processName, { hasSecurityAccess });
   }
 
   /**
@@ -1018,10 +1065,7 @@ export class ProcessService {
     processName: string,
     dataSource: DataSource,
   ): Promise<void> {
-    const path = `${processUrl(processName)}`;
-    await this.http.request<void>("PATCH", path, {
-      DataSource: encodeDataSource(dataSource, this.http.logger, processName),
-    });
+    await this.update(processName, { dataSource });
   }
 
   /**
@@ -1124,31 +1168,8 @@ export class ProcessService {
     vars: ProcessVariable[] | undefined,
     variablesUIData?: string[],
   ): Promise<void> {
-    const path = `${processUrl(processName)}`;
-    const body: Record<string, unknown> = {};
     // undefined = leave the variables alone and patch only the column layout.
-    if (vars !== undefined) {
-      // TM1 rejects these exact names (case matters) with "Invalid variable
-      // name supplied" and does not say which one (11.8, 12.5 and SaaS 12.6,
-      // measured 2026-10-15). Architect-era .pro files such as Bedrock's
-      // cube.data.import declare them; name them here instead.
-      const reserved = vars
-        .map((v) => v.name)
-        .filter((n) => RESERVED_VARIABLE_NAMES.has(n));
-      if (reserved.length > 0) {
-        throw new TM1Error({
-          code: TM1ErrorCode.VALIDATION_ERROR,
-          message: `Variable name(s) ${reserved.join(", ")} are reserved by TM1 and cannot be set over REST. Remove them from the variables list.`,
-        });
-      }
-      body.Variables = vars.map(encodeVariable);
-    }
-    // Patching Variables alone leaves whatever VariablesUIData the process
-    // already has (measured on 12.5), which is right for an edit that keeps the
-    // column layout and wrong for one that changes it — hence the explicit
-    // parameter for callers that carry the source layout (git/.pro import).
-    if (variablesUIData !== undefined) body.VariablesUIData = variablesUIData;
-    await this.http.request<void>("PATCH", path, body);
+    await this.update(processName, { variables: vars, variablesUIData });
   }
 
   /**
@@ -1159,11 +1180,7 @@ export class ProcessService {
     processName: string,
     params: ProcessParameter[],
   ): Promise<void> {
-    const path = `${processUrl(processName)}`;
-    const body = {
-      Parameters: params.map(encodeParameter),
-    };
-    await this.http.request<void>("PATCH", path, body);
+    await this.update(processName, { parameters: params });
   }
 
   /**

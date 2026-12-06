@@ -31,11 +31,8 @@ function capture(): { cb: ToolCb; applied: DataSource[] } {
   const processes = {
     exists: async () => false,
     create: async () => undefined,
-    updateCode: async () => undefined,
-    updateParameters: async () => undefined,
-    updateVariables: async () => undefined,
-    updateDataSource: async (_name: string, ds: DataSource) => {
-      applied.push(ds);
+    update: async (_name: string, parts: { dataSource: DataSource }) => {
+      applied.push(parts.dataSource);
     },
   };
   let cb: ToolCb | undefined;

@@ -44,7 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tm1_analyze_chore_graph` reports `unresolvedCalls` per node**, as `tm1_analyze_callgraph`
   already did: calls whose target process could not be resolved statically, with the snippet masked
   like the rest. Both tools now share one serializer, so their secret masking cannot drift apart.
-
+- **Writing a process is one request, applied whole or not at all.** `tm1_upsert_process`,
+  `tm1_import_pro_file`, `tm1_import_process_from_git` and `tm1_install_pro_bundle` wrote code,
+  parameters, variables, datasource and the Architect settings in up to five PATCHes, so a failure
+  in a later one left the new code next to the old variables. They now send one PATCH, which TM1
+  applies whole or rejects whole (measured on 11.8 and 12.5). Only a process the call created can
+  stay behind empty. A bundle of 107 new processes takes 321 requests instead of 749.
 ### Fixed
 
 - **`tm1_delete_file` refuses a v12 entry it cannot tell from a folder.** It recognises a folder by the

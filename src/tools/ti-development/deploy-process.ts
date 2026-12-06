@@ -53,8 +53,8 @@ export interface ProcessFile {
  * Writes a whole process file: the file is the whole truth. An empty list or
  * a None source is sent as well, because TM1 applies both (measured on 11.8
  * and 12.5) and skipping them left the removed parameters, variables and
- * source on the server. Not atomic: a failing step leaves the earlier ones
- * applied, and its hint says so.
+ * source on the server. Everything goes in one PATCH, which TM1 applies whole
+ * or not at all; only a process this call created can be left behind empty.
  */
 export async function deployProcessFile(
   tm1Client: TM1Client,
@@ -69,34 +69,13 @@ export async function deployProcessFile(
       `Process create failed mid-deploy. Name '${processName}' may already exist (race) or contain invalid characters. tm1_list_processes to verify state before retry.`,
     );
   }
-  await withToolHint(
-    typeof file.code === "string"
-      ? p.updateCodeBlob(processName, file.code)
-      : p.updateCode(processName, file.code),
-    `Code update failed after process '${processName}' was ${exists ? "located" : "created"}. PARTIAL APPLY: the process shell exists but tabs are stale/empty. Re-run with mode=update once root cause fixed, or tm1_delete_process to roll back.`,
-  );
-  await withToolHint(
-    p.updateParameters(processName, file.parameters),
-    `Parameter update failed for '${processName}'. Code applied but parameters missing. Re-run with mode=update once root cause fixed.`,
-  );
-  await withToolHint(
-    p.updateVariables(processName, file.variables, file.variablesUIData),
-    `Variable update failed for '${processName}'. Code+parameters applied but variables missing. Re-run with mode=update once root cause fixed.`,
-  );
-  await withToolHint(
-    p.updateDataSource(processName, file.dataSource),
-    `Datasource update failed for '${processName}' (type=${file.dataSource.type}). Code+params+vars applied. Verify the source (ASCII file, ODBC DSN and dataSourcePassword, view name) and re-run with mode=update.`,
-  );
   // A POST does not create UIData and a PATCH without it leaves it alone, so
   // a new process would lose the Architect action settings and the security
-  // access flag.
-  if (file.uiData !== undefined || file.hasSecurityAccess !== undefined) {
-    await withToolHint(
-      p.updateDeployMeta(processName, {
-        uiData: file.uiData,
-        hasSecurityAccess: file.hasSecurityAccess,
-      }),
-      `HasSecurityAccess/UIData update failed for '${processName}'. Code+params+vars+datasource applied. Re-run with mode=update once root cause fixed.`,
-    );
-  }
+  // access flag; both ride in the same PATCH.
+  await withToolHint(
+    p.update(processName, file),
+    exists
+      ? `Writing '${processName}' failed and nothing was applied: the server keeps the previous version. Fix the cause (for a ${file.dataSource.type} source: the file, ODBC DSN and dataSourcePassword, or view name) and re-run.`
+      : `Writing '${processName}' failed after it was created: it exists empty on the server. Fix the cause and re-run with mode=update, or tm1_delete_process to remove it.`,
+  );
 }

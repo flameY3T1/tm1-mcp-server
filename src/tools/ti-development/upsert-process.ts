@@ -20,7 +20,7 @@ const dataSourceSchema = sharedDataSourceSchema.strict();
 export const registerUpsertProcess = defineTool({
   name: "tm1_upsert_process",
   description:
-    "Atomic-style create-or-update for a TI process. Bundles createProcess (if missing) + updateProcessCode + updateProcessParameters + updateProcessVariables + updateProcessDataSource into a single MCP call. NOTE: TM1 itself does not support a real transaction — on partial failure, the steps that already succeeded are not rolled back. The tool reports which step failed.",
+    "Atomic-style create-or-update for a TI process. Bundles createProcess (if missing) + updateProcessCode + updateProcessParameters + updateProcessVariables + updateProcessDataSource into a single MCP call. The parts are written in one PATCH that TM1 applies whole or not at all; only a process this call created can stay behind empty when that write fails.",
   annotations: IDEMPOTENT_WRITE,
   output: UpsertProcessResultSchema,
   input: {
@@ -82,24 +82,11 @@ export const registerUpsertProcess = defineTool({
       trail.push("createProcess");
     }
 
-    if (
+    const hasCode =
       prolog !== undefined ||
       metadata !== undefined ||
       data !== undefined ||
-      epilog !== undefined
-    ) {
-      await tm1Client.processes.updateCode(processName, {
-        ...(prolog !== undefined ? { prolog } : {}),
-        ...(metadata !== undefined ? { metadata } : {}),
-        ...(data !== undefined ? { data } : {}),
-        ...(epilog !== undefined ? { epilog } : {}),
-      });
-      trail.push("updateProcessCode");
-    }
-    if (parameters !== undefined) {
-      await tm1Client.processes.updateParameters(processName, parameters);
-      trail.push("updateProcessParameters");
-    }
+      epilog !== undefined;
     let warning: string | undefined;
     if (variables !== undefined || variablesUIData !== undefined) {
       // A Variables PATCH alone leaves the server's VariablesUIData in place
@@ -114,23 +101,32 @@ export const registerUpsertProcess = defineTool({
           warning = `VariablesUIData left as on the server: it describes ${used} used and ${layout.ignoredColumns.length} ignored column(s), but ${variables.length} variable(s) were written. Pass variablesUIData to replace the column layout.`;
         }
       }
-      await tm1Client.processes.updateVariables(
-        processName,
+    }
+    const steps: string[] = [];
+    if (hasCode) steps.push("updateProcessCode");
+    if (parameters !== undefined) steps.push("updateProcessParameters");
+    if (variables !== undefined || variablesUIData !== undefined)
+      steps.push("updateProcessVariables");
+    if (dataSource !== undefined) steps.push("updateProcessDataSource");
+    if (hasSecurityAccess !== undefined) steps.push("updateSecurityAccess");
+    if (steps.length > 0) {
+      // One PATCH, applied whole or not at all.
+      await tm1Client.processes.update(processName, {
+        code: hasCode
+          ? {
+              ...(prolog !== undefined ? { prolog } : {}),
+              ...(metadata !== undefined ? { metadata } : {}),
+              ...(data !== undefined ? { data } : {}),
+              ...(epilog !== undefined ? { epilog } : {}),
+            }
+          : undefined,
+        parameters,
         variables,
         variablesUIData,
-      );
-      trail.push("updateProcessVariables");
-    }
-    if (dataSource !== undefined) {
-      await tm1Client.processes.updateDataSource(processName, dataSource);
-      trail.push("updateProcessDataSource");
-    }
-    if (hasSecurityAccess !== undefined) {
-      await tm1Client.processes.updateSecurityAccess(
-        processName,
+        dataSource,
         hasSecurityAccess,
-      );
-      trail.push("updateSecurityAccess");
+      });
+      trail.push(...steps);
     }
 
     // Process body/parameters/datasource may have changed call sites — drop the

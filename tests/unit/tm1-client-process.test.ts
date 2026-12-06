@@ -549,6 +549,33 @@ describe("TM1Client – Process Execution Methods", () => {
       expect((init.method as string).toUpperCase()).toBe("PATCH");
       expect(JSON.parse(init.body as string)).toEqual({ Code: blob });
     });
+
+    it("update writes every part in ONE PATCH, which TM1 applies whole", async () => {
+      fetchSpy.mockResolvedValueOnce(mock204Response());
+
+      await client.processes.update("My.Proc", {
+        code: { prolog: "x=1;" },
+        parameters: [],
+        variables: [{ name: "vA", type: "String", position: 2 }],
+        variablesUIData: ["u1", "u2"],
+        dataSource: { type: "None" },
+        uiData: "ui",
+        hasSecurityAccess: true,
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect((init.method as string).toUpperCase()).toBe("PATCH");
+      expect(Object.keys(JSON.parse(init.body as string)).sort()).toEqual([
+        "DataSource",
+        "HasSecurityAccess",
+        "Parameters",
+        "PrologProcedure",
+        "UIData",
+        "Variables",
+        "VariablesUIData",
+      ]);
+    });
   });
 
   describe("TM1Client – getAllCode security access", () => {

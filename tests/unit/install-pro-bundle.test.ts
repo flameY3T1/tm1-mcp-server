@@ -38,11 +38,7 @@ function capture(existing: boolean): {
   const processes = {
     exists: async () => existing,
     create: rec("create"),
-    updateCode: rec("code"),
-    updateParameters: rec("parameters"),
-    updateVariables: rec("variables"),
-    updateDataSource: rec("dataSource"),
-    updateDeployMeta: rec("deployMeta"),
+    update: rec("update"),
   };
   let cb: ToolCb | undefined;
   const server = {
@@ -73,16 +69,12 @@ describe("tm1_install_pro_bundle", () => {
   it("writes empty lists, a None source and the footer like tm1_import_pro_file", async () => {
     const { cb, calls } = capture(true);
     await cb({ directory: dir, mode: "upsert", preflight: false }, {});
-    expect(calls.map(([step]) => step)).toEqual([
-      "code",
-      "parameters",
-      "variables",
-      "dataSource",
-      "deployMeta",
-    ]);
-    expect(calls).toContainEqual(["parameters", []]);
-    expect(calls).toContainEqual(["dataSource", { type: "None" }]);
-    expect(calls.find(([s]) => s === "deployMeta")?.[1]).toMatchObject({
+    // One write carrying every part, so TM1 applies it whole or not at all.
+    expect(calls.map(([step]) => step)).toEqual(["update"]);
+    expect(calls[0]?.[1]).toMatchObject({
+      parameters: [],
+      variables: [],
+      dataSource: { type: "None" },
       hasSecurityAccess: true,
     });
   });
