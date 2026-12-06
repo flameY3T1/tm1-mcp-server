@@ -327,6 +327,20 @@ describe("ElementService.bulkUpsert — components checked before writing", () =
     expect(msg).toContain("'Sepp' (component of 'C2') does not exist");
   });
 
+  it("ignores the components of a name whose last entry is Numeric", async () => {
+    const { svc } = makeService({ existing: {} });
+    await expect(
+      svc.bulkUpsert("Dim", "Dim", [
+        {
+          name: "X",
+          type: "Consolidated",
+          components: [{ name: "Sepp", weight: 1 }],
+        },
+        { name: "X", type: "Numeric" },
+      ]),
+    ).resolves.toBeDefined();
+  });
+
   it("a String component, from the list or the hierarchy", async () => {
     const msg = await refused(
       [

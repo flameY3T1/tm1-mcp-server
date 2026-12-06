@@ -459,6 +459,9 @@ export class ElementService {
           el.components.map((c) => c.name),
         );
     }
+    // A name whose last entry is not Consolidated gets no Components write.
+    for (const k of kids.keys())
+      if (type.get(k) !== "Consolidated") kids.delete(k);
     const outside = [...kids.values()]
       .flat()
       .some((c) => !type.has(tm1NameKey(c)));
