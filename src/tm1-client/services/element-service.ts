@@ -83,6 +83,15 @@ function throwFirstFailure(
   if (firstError) throw firstError;
 }
 
+/** Refuse a bulk upsert before anything is written, naming the first 20. */
+function refuseIfAny(kind: string, problems: string[]): void {
+  if (problems.length === 0) return;
+  throw new TM1Error({
+    code: TM1ErrorCode.VALIDATION_ERROR,
+    message: `Nothing written: ${problems.length} ${kind} problem(s): ${problems.slice(0, 20).join("; ")}${problems.length > 20 ? "; …" : ""}`,
+  });
+}
+
 /** One `searchElements` match and the field whose value contained the term. */
 export type ElementSearchHit = {
   name: string;
@@ -443,25 +452,22 @@ export class ElementService {
   private async checkComponents(
     baseUrl: string,
     elements: ElementCreate[],
+    /** The entries whose components the Components pass writes. */
+    owners: ElementCreate[],
   ): Promise<Map<string, string> | undefined> {
-    // Later entries win, as passes 2 and 3 apply them in list order; an
-    // entry without components leaves an earlier entry's components in place.
+    // Later entries win, as passes 2 and 3 apply them in list order.
     const type = new Map<string, string>();
     const label = new Map<string, string>();
-    const kids = new Map<string, string[]>();
     for (const el of elements) {
-      const k = tm1NameKey(el.name);
-      type.set(k, el.type);
-      label.set(k, el.name);
-      if (el.type === "Consolidated" && el.components?.length)
-        kids.set(
-          k,
-          el.components.map((c) => c.name),
-        );
+      type.set(tm1NameKey(el.name), el.type);
+      label.set(tm1NameKey(el.name), el.name);
     }
-    // A name whose last entry is not Consolidated gets no Components write.
-    for (const k of kids.keys())
-      if (type.get(k) !== "Consolidated") kids.delete(k);
+    const kids = new Map(
+      owners.map((el) => [
+        tm1NameKey(el.name),
+        el.components!.map((c) => c.name),
+      ]),
+    );
     const outside = [...kids.values()]
       .flat()
       .some((c) => !type.has(tm1NameKey(c)));
@@ -495,12 +501,7 @@ export class ElementService {
     };
     for (const k of kids.keys()) walk(k, []);
 
-    if (problems.length > 0) {
-      throw new TM1Error({
-        code: TM1ErrorCode.VALIDATION_ERROR,
-        message: `Nothing written: ${problems.length} component problem(s): ${problems.slice(0, 20).join("; ")}${problems.length > 20 ? "; …" : ""}`,
-      });
-    }
+    refuseIfAny("component", problems);
     return present;
   }
 
@@ -519,7 +520,8 @@ export class ElementService {
     allowStructureLoss: boolean,
   ): Promise<void> {
     const risky = changes.filter(
-      (c) => c.to === "String" || c.from === "Consolidated",
+      (c) =>
+        c.to === "String" || (c.from === "Consolidated" && !allowStructureLoss),
     );
     if (risky.length === 0) return;
     const shapes = await this.batch.execute(
@@ -548,35 +550,22 @@ export class ElementService {
         problems.push(
           `'${c.name}' cannot become String while under ${parents.map((p) => `'${p}'`).join(", ")}: remove it from there first`,
         );
-      if (
-        c.from === "Consolidated" &&
-        c.to !== "Consolidated" &&
-        kids.length > 0 &&
-        !allowStructureLoss
-      )
+      if (c.from === "Consolidated" && kids.length > 0 && !allowStructureLoss)
         problems.push(
           `'${c.name}' would become ${c.to} and lose its ${kids.length} children (${kids.slice(0, 5).join(", ")}${kids.length > 5 ? ", …" : ""}); pass allowStructureLoss to accept that`,
         );
     }
-    if (problems.length > 0) {
-      throw new TM1Error({
-        code: TM1ErrorCode.VALIDATION_ERROR,
-        message: `Nothing written: ${problems.length} type change problem(s): ${problems.slice(0, 20).join("; ")}${problems.length > 20 ? "; …" : ""}`,
-      });
-    }
+    refuseIfAny("type change", problems);
   }
 
-  /** A dry run's account of the children each listed consolidation would get. */
+  /** A dry run's account of the children each owning entry would replace. */
   private async childrenReplaced(
     baseUrl: string,
-    elements: ElementCreate[],
+    owners: ElementCreate[],
     present: Map<string, string>,
   ): Promise<BulkUpsertPlan["childrenReplaced"]> {
-    const targets = elements.filter(
-      (el) =>
-        el.type === "Consolidated" &&
-        el.components?.length &&
-        present.get(tm1NameKey(el.name)) === "Consolidated",
+    const targets = owners.filter(
+      (el) => present.get(tm1NameKey(el.name)) === "Consolidated",
     );
     if (targets.length === 0) return [];
     const now = await this.batch.execute(
@@ -595,10 +584,10 @@ export class ElementService {
         (r.body as { value?: Array<{ Name: string }> }).value ?? []
       ).map((k) => k.Name);
       const next = el.components!.map((k) => k.name);
-      const has = (list: string[], n: string) =>
-        list.some((x) => tm1NameEquals(x, n));
-      const removed = old.filter((n) => !has(next, n));
-      const added = next.filter((n) => !has(old, n));
+      const oldKeys = new Set(old.map(tm1NameKey));
+      const nextKeys = new Set(next.map(tm1NameKey));
+      const removed = old.filter((n) => !nextKeys.has(tm1NameKey(n)));
+      const added = next.filter((n) => !oldKeys.has(tm1NameKey(n)));
       if (removed.length || added.length)
         out.push({ name: el.name, removed, added });
     }
@@ -650,6 +639,7 @@ export class ElementService {
     const ownsKids = (i: number): boolean =>
       kidsAt.get(keys[i]!) === i &&
       elements[lastOf.get(keys[i]!)!]!.type === "Consolidated";
+    const owners = elements.filter((_, i) => ownsKids(i));
     const post = (idx: number[]) =>
       this.http.request<unknown>(
         "POST",
@@ -658,20 +648,19 @@ export class ElementService {
       );
 
     // Pass 0 — refuse what TM1 would refuse in the Components pass.
-    let present = await this.checkComponents(baseUrl, elements);
+    let present = await this.checkComponents(baseUrl, elements, owners);
 
     // Pass 1a — learn what exists. An Elements-array POST keeps its order and
     // is atomic: one existing (or bad) entry rejects it whole, creating
     // nothing (measured on 11.8 and 12.5). So the whole list goes first, the
     // common case for new elements; on "already exists" names and types are
     // read once (100,000 elements: 8 MB, 0.1-0.4 s). A dry run reads.
-    let createdAll = false;
+    // `present` stays unset only when that first POST created everything.
     if (!present) {
       if (opts.dryRun) present = await this.readTypes(baseUrl);
       else {
         try {
           await post(firsts);
-          createdAll = true;
         } catch (err) {
           rethrowIfSystemic(err);
           if (!isAlreadyExists(err as TM1Error)) throw err;
@@ -682,22 +671,23 @@ export class ElementService {
 
     // Prior type per name: a name on the server keeps its type, a name this
     // call creates gets its first occurrence's.
-    const changes: Array<{ i: number; from: string }> = [];
+    const changes: Array<{ i: number; k: string; from: string }> = [];
     for (const [k, i] of lastOf) {
       const from = present?.get(k) ?? elements[firstOf.get(k)!]!.type;
-      if (from !== elements[i]!.type) changes.push({ i, from });
+      if (from !== elements[i]!.type) changes.push({ i, k, from });
     }
-    const typeChanges = changes.map(({ i, from }) => ({
+    const asTypeChange = ({ i, from }: { i: number; from: string }) => ({
       name: elements[i]!.name,
       from,
       to: elements[i]!.type,
-    }));
+    });
+    const typeChanges = changes.map(asTypeChange);
 
     // Pass 1b — what those changes cost, still before anything is written.
     // Only names on the server have parents or children yet.
     await this.checkTypeChanges(
       baseUrl,
-      typeChanges.filter((_, n) => present?.has(keys[changes[n]!.i]!)),
+      changes.filter((c) => present?.has(c.k)).map(asTypeChange),
       opts.allowStructureLoss === true,
     );
 
@@ -713,7 +703,7 @@ export class ElementService {
           typeChanges,
           childrenReplaced: await this.childrenReplaced(
             baseUrl,
-            elements.filter((_, i) => ownsKids(i)),
+            owners,
             present!,
           ),
         },
@@ -723,8 +713,8 @@ export class ElementService {
     // Pass 1c — create the missing ones, in list order. Still "already
     // exists" here means a clash the name list cannot show (an alias, say):
     // a genuine error, thrown as is.
-    if (!createdAll) {
-      const missing = firsts.filter((i) => !present!.has(keys[i]!));
+    if (present) {
+      const missing = firsts.filter((i) => !present.has(keys[i]!));
       if (missing.length > 0) await post(missing);
     }
 
