@@ -4,6 +4,7 @@
 // tabs then read. On tm1-test 45 of 200 processes do it, most of Bedrock among
 // them. Pure: no I/O.
 
+import { splitMultiStatementLines } from "../complexity/process-metrics.js";
 import { TI_DATASOURCE_TYPES } from "../pro-parser.js";
 import { splitDimensionHierarchy, tm1NameEquals } from "../tm1-name.js";
 import type { DataSourceEntry } from "./dataFlow.js";
@@ -58,11 +59,15 @@ export function extractCodeDatasource(
   paramNames: string[],
 ): CodeDatasource | undefined {
   if (!/datasource/i.test(prolog)) return undefined;
-  // One statement per line, so `x =` with its value on the next line counts.
-  const lines = joinContinuationLines(
-    prolog.split("\n").map((l) => l.replace(/\r$/, "")),
-  );
-  const env = buildProcessEnv(lines.join("\n"), paramNames);
+  // One statement per line, so `x =` with its value on the next line counts,
+  // and so does `IF(c); x = 'a'; ENDIF;` written on one line.
+  const text = splitMultiStatementLines(
+    joinContinuationLines(
+      prolog.split("\n").map((l) => l.replace(/\r$/, "")),
+    ).join("\n"),
+  ).text;
+  const lines = text.split("\n");
+  const env = buildProcessEnv(text, paramNames);
   const exprs = new Map<CodeDatasourceField, string[]>();
   const out: CodeDatasource = {};
   // An assignment inside IF or WHILE may not run: the stored value stays

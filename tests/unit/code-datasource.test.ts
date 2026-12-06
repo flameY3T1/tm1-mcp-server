@@ -235,4 +235,23 @@ describe("datasource set in the Prolog", () => {
       sourceName: "Sales",
     });
   });
+
+  it("reads several statements on one line, a one-line IF and a # in a name", () => {
+    const { effective, unresolved } = apply(
+      "IF(pX = 1); sTmp = 'a'; ENDIF;\nDataSourceType = 'VIEW'; DatasourceNameForServer = 'C#1';",
+      ["pX"],
+    );
+    expect(effective[0]).toMatchObject({
+      type: "TM1CubeView",
+      sourceName: "C#1",
+    });
+    expect(unresolved).toEqual([]);
+    const cond = apply(
+      "DataSourceType = 'VIEW';\nIF(pX = 1); DatasourceNameForServer = 'A'; ENDIF;",
+      ["pX"],
+    );
+    expect(cond.unresolved.map((u) => u.variable)).toEqual([
+      "DatasourceNameForServer",
+    ]);
+  });
 });

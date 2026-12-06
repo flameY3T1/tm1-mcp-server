@@ -42,7 +42,7 @@ const IDENTIFIER_RE = new RegExp(`^${TI_VAR}$`);
 
 /** One TI assignment line `var = expr;` (trailing comment allowed): [1] var, [2] expr. */
 export const ASSIGN_RE = new RegExp(
-  `^\\s*(${TI_VAR})\\s*=\\s*(.+?)\\s*;?\\s*(?:#.*)?$`,
+  `^\\s*(${TI_VAR})\\s*=\\s*(.+?)\\s*(?:;\\s*(?:#.*)?)?$`,
 );
 
 /**

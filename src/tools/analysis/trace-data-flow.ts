@@ -118,9 +118,15 @@ export const registerTraceDataFlow = defineTool({
         ],
       };
     }
-    const [index, storedDs] = await Promise.all([
+    const withMembership = !!(
+      element &&
+      dimension &&
+      resolveDatasourceMembership
+    );
+    const [index, storedDs, cubes] = await Promise.all([
       buildIndexFromTM1(tm1Client, { includeControl }),
       tm1Client.processes.listDataSources(includeControl),
+      withMembership ? tm1Client.cubes.list() : undefined,
     ]);
     // What each process really reads: the stored datasource, overlaid with
     // the one its Prolog sets.
@@ -131,13 +137,13 @@ export const registerTraceDataFlow = defineTool({
       });
 
     let datasourceMembership: DatasourceMembership | undefined;
-    if (element && dimension && resolveDatasourceMembership) {
+    if (withMembership && dimension && cubes) {
       // Only a source that can hold the dimension can read the element: a view
       // on a cube without it, or a subset of another dimension, is skipped
       // instead of fetched. Unknown cubes stay in, so their error is reported.
       const dimKey = tm1NameKey(dimension);
       const cubeHasDim = new Map(
-        (await tm1Client.cubes.list()).map((c) => [
+        cubes.map((c) => [
           tm1NameKey(c.name),
           c.dimensions.some((d) => tm1NameKey(d) === dimKey),
         ]),
@@ -210,16 +216,13 @@ export const registerTraceDataFlow = defineTool({
       rows && rows.length > limit ? rows.slice(0, limit) : rows;
     const truncated =
       (flow.upstream?.length ?? 0) > limit ||
-      (flow.downstream?.length ?? 0) > limit ||
-      unresolvedDatasources.length > limit;
+      (flow.downstream?.length ?? 0) > limit;
 
     const payload = {
       ...flow,
       ...(flow.upstream ? { upstream: clip(flow.upstream) } : {}),
       ...(flow.downstream ? { downstream: clip(flow.downstream) } : {}),
-      ...(unresolvedDatasources.length
-        ? { unresolvedDatasources: clip(unresolvedDatasources) }
-        : {}),
+      ...(unresolvedDatasources.length ? { unresolvedDatasources } : {}),
       ...(truncated ? { truncated } : {}),
       ...(hint ? { hint } : {}),
     };
