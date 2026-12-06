@@ -1,5 +1,6 @@
 // HTTP transport layer for TM1Client. Owns request/response, retry, auth-retry,
 // and TM1-specific error classification. Domain methods live in tm1-client.ts.
+import { setTimeout as delay } from "node:timers/promises";
 import type pino from "pino";
 import type { TM1Config } from "../config.js";
 import type { SessionManager } from "../session-manager.js";
@@ -339,7 +340,7 @@ export class TM1HttpClient {
               { attempt: throttled, delayMs, endpoint: path },
               "TM1 throttled the request (HTTP 429), retrying",
             );
-            await sleep(delayMs);
+            await sleep(delayMs, opts?.signal);
           }
         };
         const first = await send(cookie);
@@ -896,10 +897,6 @@ function watchBody(response: Response, onChunk: () => void): Response {
   });
 }
 
-/** What a raw/binary request read from its response inside the deadline. */
-
-// 401 is left unread for the re-auth; an error body is best-effort.
-
 function isTimeoutError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "TimeoutError";
 }
@@ -913,6 +910,6 @@ function retryAfterMs(header: string | null): number {
     : 0;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return delay(ms, undefined, signal ? { signal } : undefined);
 }
