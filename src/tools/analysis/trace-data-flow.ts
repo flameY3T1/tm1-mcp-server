@@ -118,15 +118,12 @@ export const registerTraceDataFlow = defineTool({
         ],
       };
     }
-    const withMembership = !!(
-      element &&
-      dimension &&
-      resolveDatasourceMembership
-    );
     const [index, storedDs, cubes] = await Promise.all([
       buildIndexFromTM1(tm1Client, { includeControl }),
       tm1Client.processes.listDataSources(includeControl),
-      withMembership ? tm1Client.cubes.list() : undefined,
+      element && dimension && resolveDatasourceMembership
+        ? tm1Client.cubes.list()
+        : undefined,
     ]);
     // What each process really reads: the stored datasource, overlaid with
     // the one its Prolog sets.
@@ -137,7 +134,7 @@ export const registerTraceDataFlow = defineTool({
       });
 
     let datasourceMembership: DatasourceMembership | undefined;
-    if (withMembership && dimension && cubes) {
+    if (cubes && dimension) {
       // Only a source that can hold the dimension can read the element: a view
       // on a cube without it, or a subset of another dimension, is skipped
       // instead of fetched. Unknown cubes stay in, so their error is reported.
