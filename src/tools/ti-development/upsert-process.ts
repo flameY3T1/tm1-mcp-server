@@ -46,7 +46,7 @@ export const registerUpsertProcess = defineTool({
       .boolean()
       .optional()
       .describe(
-        "When set, applies the process's HasSecurityAccess flag via a dedicated PATCH after the other steps.",
+        "When set, applies the process's HasSecurityAccess flag together with the other parts.",
       ),
     mode: z.enum(["create", "update", "upsert"]).optional().default("upsert"),
     autoCompile: z
