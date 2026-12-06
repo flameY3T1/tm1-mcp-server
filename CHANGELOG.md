@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a later one left the new code next to the old variables. They now send one PATCH, which TM1
   applies whole or rejects whole (measured on 11.8 and 12.5). Only a process the call created can
   stay behind empty. A bundle of 107 new processes takes 321 requests instead of 749.
+- **`tm1_upload_file` into the Applications tree no longer walks the path twice.** After creating
+  the document it lists the folder once to learn its ID; replacing a document needs no extra request.
+
 ### Fixed
 
 - **`tm1_delete_file` refuses a v12 entry it cannot tell from a folder.** It recognises a folder by the

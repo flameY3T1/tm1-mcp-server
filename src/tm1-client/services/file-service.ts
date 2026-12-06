@@ -654,7 +654,20 @@ export class FileService {
       });
     }
 
-    const { url, entry } = await this.appsResolve([...parentParts, leaf]);
+    // Only a created document needs a listing, to learn the ID TM1 gave it.
+    const entry =
+      existing ??
+      (await this.childrenOf(parentUrl)).find(
+        (e) => e.name.toLowerCase() === leaf.toLowerCase(),
+      );
+    if (entry === undefined) {
+      throw new TM1Error({
+        code: TM1ErrorCode.NOT_FOUND,
+        message: `'${leaf}' not found in the Applications tree`,
+        endpoint: parentUrl,
+      });
+    }
+    const url = `${parentUrl}/Contents('${odataKey(entry.id)}')`;
     try {
       await this.http.requestBinary(
         "PUT",
