@@ -1,4 +1,4 @@
-// getGitHeader feeds the git .json; updateDeployMeta writes back what it carries.
+// getGitHeader feeds the git .json; update() writes back what it carries.
 import { describe, it, expect, vi } from "vitest";
 import { ProcessService } from "../../src/tm1-client/services/process-service.js";
 import type { TM1HttpClient } from "../../src/tm1-client/http.js";
@@ -40,11 +40,11 @@ describe("getGitHeader", () => {
   });
 });
 
-describe("updateDeployMeta", () => {
+describe("update() with the deploy meta", () => {
   it("sends HasSecurityAccess and UIData in one PATCH, leaving out what is undefined", async () => {
     const { svc, calls } = makeService(() => undefined);
-    await svc.updateDeployMeta("P", { hasSecurityAccess: true, uiData: "u" });
-    await svc.updateDeployMeta("P", { uiData: "u" });
+    await svc.update("P", { hasSecurityAccess: true, uiData: "u" });
+    await svc.update("P", { uiData: "u" });
     expect(calls.map((c) => c.body)).toEqual([
       { HasSecurityAccess: true, UIData: "u" },
       { UIData: "u" },

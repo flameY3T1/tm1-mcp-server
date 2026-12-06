@@ -97,7 +97,7 @@ describe("Property 8: Prozessparameter-Roundtrip", () => {
           const client = new TM1Client(c, sm, mockLogger);
 
           // Write
-          await client.processes.updateParameters("TestProcess", params);
+          await client.processes.update("TestProcess", { parameters: params });
           if (params.length > 0) {
             const [, writeOpts] = f.mock.calls[0];
             const writeBody = JSON.parse(writeOpts.body);

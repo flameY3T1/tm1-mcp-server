@@ -226,9 +226,11 @@ describe("TM1Client – TI Development Methods", () => {
     it("should PATCH only the specified tabs", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateCode("TestProcess", {
-        prolog: "# New Prolog",
-        data: "# New Data",
+      await client.processes.update("TestProcess", {
+        code: {
+          prolog: "# New Prolog",
+          data: "# New Data",
+        },
       });
 
       const [url, opts] = fetchSpy.mock.calls[0];
@@ -246,11 +248,13 @@ describe("TM1Client – TI Development Methods", () => {
     it("should PATCH all four tabs when all are provided", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateCode("TestProcess", {
-        prolog: "p",
-        metadata: "m",
-        data: "d",
-        epilog: "e",
+      await client.processes.update("TestProcess", {
+        code: {
+          prolog: "p",
+          metadata: "m",
+          data: "d",
+          epilog: "e",
+        },
       });
 
       const [, opts] = fetchSpy.mock.calls[0];
@@ -266,8 +270,10 @@ describe("TM1Client – TI Development Methods", () => {
     it("should PATCH a single tab", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateCode("TestProcess", {
-        epilog: "# Epilog only",
+      await client.processes.update("TestProcess", {
+        code: {
+          epilog: "# Epilog only",
+        },
       });
 
       const [, opts] = fetchSpy.mock.calls[0];
@@ -360,11 +366,13 @@ describe("TM1Client – TI Development Methods", () => {
     it("should PATCH with DataSource object for ASCII type", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateDataSource("ImportCSV", {
-        type: "ASCII",
-        dataSourceNameForServer: "/data/new.csv",
-        asciiDelimiterChar: ";",
-        asciiHeaderRecords: 2,
+      await client.processes.update("ImportCSV", {
+        dataSource: {
+          type: "ASCII",
+          dataSourceNameForServer: "/data/new.csv",
+          asciiDelimiterChar: ";",
+          asciiHeaderRecords: 2,
+        },
       });
 
       const [url, opts] = fetchSpy.mock.calls[0];
@@ -382,7 +390,9 @@ describe("TM1Client – TI Development Methods", () => {
     it("should PATCH with DataSource type None", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateDataSource("TestProcess", { type: "None" });
+      await client.processes.update("TestProcess", {
+        dataSource: { type: "None" },
+      });
 
       const [, opts] = fetchSpy.mock.calls[0];
       const body = JSON.parse(opts.body);
@@ -392,10 +402,12 @@ describe("TM1Client – TI Development Methods", () => {
     it("should PATCH with ODBC data source", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateDataSource("ODBCProcess", {
-        type: "ODBC",
-        dataSourceNameForServer: "NewDB",
-        query: "SELECT id FROM users",
+      await client.processes.update("ODBCProcess", {
+        dataSource: {
+          type: "ODBC",
+          dataSourceNameForServer: "NewDB",
+          query: "SELECT id FROM users",
+        },
       });
 
       const [, opts] = fetchSpy.mock.calls[0];
@@ -422,10 +434,12 @@ describe("TM1Client – TI Development Methods", () => {
         const c = new TM1Client(cfg, sm, mockLogger);
         fetchSpy.mockResolvedValueOnce(mock204Response());
 
-        await c.processes.updateDataSource("ImportODBC", {
-          type: "ODBC",
-          dataSourceNameForServer: "DSN",
-          usesUnicode: false,
+        await c.processes.update("ImportODBC", {
+          dataSource: {
+            type: "ODBC",
+            dataSourceNameForServer: "DSN",
+            usesUnicode: false,
+          },
         });
 
         const [, opts] = fetchSpy.mock.calls[0];
@@ -447,10 +461,12 @@ describe("TM1Client – TI Development Methods", () => {
         const c = new TM1Client(cfg, sm, mockLogger);
         fetchSpy.mockResolvedValueOnce(mock204Response());
 
-        await c.processes.updateDataSource("ImportCSV", {
-          type: "ASCII",
-          dataSourceNameForServer: "/data/x.csv",
-          usesUnicode: true,
+        await c.processes.update("ImportCSV", {
+          dataSource: {
+            type: "ASCII",
+            dataSourceNameForServer: "/data/x.csv",
+            usesUnicode: true,
+          },
         });
 
         const [, opts] = fetchSpy.mock.calls[0];
@@ -459,7 +475,7 @@ describe("TM1Client – TI Development Methods", () => {
       },
     );
 
-    // check() used to drop it silently while updateDataSource() warned.
+    // check() used to drop it silently while the datasource write warned.
     it("check() drops usesUnicode for a non-ODBC source and warns, as the PATCH does", async () => {
       const warn = vi.mocked(mockLogger.warn);
       warn.mockClear();
@@ -486,15 +502,17 @@ describe("TM1Client – TI Development Methods", () => {
     it("should PATCH with Parameters array", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("TestProcess", [
-        {
-          name: "pFile",
-          type: "String",
-          defaultValue: "/data/in.csv",
-          prompt: "File path",
-        },
-        { name: "pYear", type: "Numeric", defaultValue: 2024 },
-      ]);
+      await client.processes.update("TestProcess", {
+        parameters: [
+          {
+            name: "pFile",
+            type: "String",
+            defaultValue: "/data/in.csv",
+            prompt: "File path",
+          },
+          { name: "pYear", type: "Numeric", defaultValue: 2024 },
+        ],
+      });
 
       const [url, opts] = fetchSpy.mock.calls[0];
       expect(url).toContain("/api/v1/Processes('TestProcess')");
@@ -509,10 +527,12 @@ describe("TM1Client – TI Development Methods", () => {
     it("should map String type to 1 and Numeric type to 2 (OData enum)", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("TestProcess", [
-        { name: "num", type: "Numeric", defaultValue: 0 },
-        { name: "str", type: "String", defaultValue: "" },
-      ]);
+      await client.processes.update("TestProcess", {
+        parameters: [
+          { name: "num", type: "Numeric", defaultValue: 0 },
+          { name: "str", type: "String", defaultValue: "" },
+        ],
+      });
 
       const [, opts] = fetchSpy.mock.calls[0];
       const body = JSON.parse(opts.body);
@@ -523,7 +543,7 @@ describe("TM1Client – TI Development Methods", () => {
     it("should send empty Parameters array when no params provided", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("TestProcess", []);
+      await client.processes.update("TestProcess", { parameters: [] });
 
       const [, opts] = fetchSpy.mock.calls[0];
       const body = JSON.parse(opts.body);
@@ -533,9 +553,9 @@ describe("TM1Client – TI Development Methods", () => {
     it("should omit Prompt when not provided", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("TestProcess", [
-        { name: "p1", type: "String", defaultValue: "val" },
-      ]);
+      await client.processes.update("TestProcess", {
+        parameters: [{ name: "p1", type: "String", defaultValue: "val" }],
+      });
 
       const [, opts] = fetchSpy.mock.calls[0];
       const body = JSON.parse(opts.body);

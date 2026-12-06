@@ -34,13 +34,6 @@ function harness(
     exists: async () => opts.exists,
     list: async () => (opts.exists ? [{ name: "Load.Sales" }] : []),
     create: rec("create"),
-    updateCode: rec("updateCode"),
-    updateCodeBlob: rec("updateCodeBlob"),
-    updateParameters: rec("updateParameters"),
-    updateVariables: rec("updateVariables"),
-    updateDataSource: rec("updateDataSource"),
-    updateSecurityAccess: rec("updateSecurityAccess"),
-    updateDeployMeta: rec("updateDeployMeta"),
     update: rec("update"),
     check: async () => ({ ok: true, errors: [] }),
     getVariableLayout: async () => ({

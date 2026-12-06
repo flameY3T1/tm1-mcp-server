@@ -112,14 +112,7 @@ export const registerUpsertProcess = defineTool({
     if (steps.length > 0) {
       // One PATCH, applied whole or not at all.
       await tm1Client.processes.update(processName, {
-        code: hasCode
-          ? {
-              ...(prolog !== undefined ? { prolog } : {}),
-              ...(metadata !== undefined ? { metadata } : {}),
-              ...(data !== undefined ? { data } : {}),
-              ...(epilog !== undefined ? { epilog } : {}),
-            }
-          : undefined,
+        code: hasCode ? { prolog, metadata, data, epilog } : undefined,
         parameters,
         variables,
         variablesUIData,

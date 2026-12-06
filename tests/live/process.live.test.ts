@@ -345,16 +345,15 @@ describe.skipIf(!LIVE_ENABLED)("native #region blob round-trip (live)", () => {
     });
   });
 
-  it("process code round-trips via the native #region blob (getCodeBlob/updateCodeBlob), empty tab cleared", async () => {
+  it("process code round-trips via the native #region blob (getCodeBlob/update), empty tab cleared", async () => {
     try {
       // Seed a process with 3 non-empty tabs; Metadata is intentionally left
       // empty to exercise the server's "omit empty tab" + "clear on full
       // replace" behavior.
       await h.client.processes.create(PROC_GIT_NATIVE);
-      await h.client.processes.updateCodeBlob(
-        PROC_GIT_NATIVE,
-        "#region Prolog\r\nsP='p';\r\n#endregion\r\n#region Data\r\nsD='d';\r\n#endregion\r\n#region Epilog\r\nsE='e';\r\n#endregion",
-      );
+      await h.client.processes.update(PROC_GIT_NATIVE, {
+        code: "#region Prolog\r\nsP='p';\r\n#endregion\r\n#region Data\r\nsD='d';\r\n#endregion\r\n#region Epilog\r\nsE='e';\r\n#endregion",
+      });
 
       // Export the blob: non-empty tabs present, the empty tab omitted by TM1.
       const blob = await h.client.processes.getCodeBlob(PROC_GIT_NATIVE);
@@ -365,7 +364,7 @@ describe.skipIf(!LIVE_ENABLED)("native #region blob round-trip (live)", () => {
 
       // Re-import the exact exported blob (full replace) → tabs match,
       // Metadata cleared to "" since its region is absent from the blob.
-      await h.client.processes.updateCodeBlob(PROC_GIT_NATIVE, blob);
+      await h.client.processes.update(PROC_GIT_NATIVE, { code: blob });
       const code = await h.client.processes.getCode(PROC_GIT_NATIVE);
       expect(code.prolog).toContain("sP='p';");
       expect(code.data).toContain("sD='d';");

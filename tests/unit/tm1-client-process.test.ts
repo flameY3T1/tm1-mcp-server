@@ -442,13 +442,13 @@ describe("TM1Client – Process Execution Methods", () => {
   // the declared `type` (and emit the correct OData enum: String=1, Numeric=2),
   // otherwise a Numeric param whose default arrives as a string is stored as
   // String. Verified against a live PATCH+read roundtrip.
-  describe("updateParameters() – parameter encoding", () => {
+  describe("update() – parameter encoding", () => {
     it("encodes Numeric as Type 2 and coerces a string default to a number", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("Proc", [
-        { name: "pNum", type: "Numeric", defaultValue: "0" },
-      ]);
+      await client.processes.update("Proc", {
+        parameters: [{ name: "pNum", type: "Numeric", defaultValue: "0" }],
+      });
 
       const [url, opts] = fetchSpy.mock.calls[0];
       expect(url).toContain("/api/v1/Processes('Proc')");
@@ -461,9 +461,9 @@ describe("TM1Client – Process Execution Methods", () => {
     it("encodes String as Type 1 and coerces a number default to a string", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("Proc", [
-        { name: "pStr", type: "String", defaultValue: 0 },
-      ]);
+      await client.processes.update("Proc", {
+        parameters: [{ name: "pStr", type: "String", defaultValue: 0 }],
+      });
 
       const [, opts] = fetchSpy.mock.calls[0];
       const body = JSON.parse(opts.body);
@@ -474,9 +474,9 @@ describe("TM1Client – Process Execution Methods", () => {
     it("falls back to 0 for a Numeric default that is not a finite number", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("Proc", [
-        { name: "pNum", type: "Numeric", defaultValue: "abc" },
-      ]);
+      await client.processes.update("Proc", {
+        parameters: [{ name: "pNum", type: "Numeric", defaultValue: "abc" }],
+      });
 
       const [, opts] = fetchSpy.mock.calls[0];
       const body = JSON.parse(opts.body);
@@ -486,10 +486,12 @@ describe("TM1Client – Process Execution Methods", () => {
     it("includes Prompt only when present", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
 
-      await client.processes.updateParameters("Proc", [
-        { name: "pNum", type: "Numeric", defaultValue: 1, prompt: "Year" },
-        { name: "pStr", type: "String", defaultValue: "" },
-      ]);
+      await client.processes.update("Proc", {
+        parameters: [
+          { name: "pNum", type: "Numeric", defaultValue: 1, prompt: "Year" },
+          { name: "pStr", type: "String", defaultValue: "" },
+        ],
+      });
 
       const [, opts] = fetchSpy.mock.calls[0];
       const body = JSON.parse(opts.body);
@@ -498,23 +500,25 @@ describe("TM1Client – Process Execution Methods", () => {
     });
   });
 
-  describe("updateVariables() – reserved names", () => {
+  describe("update() – reserved variable names", () => {
     it("names NVALUE/SVALUE/VALUE_IS_STRING instead of sending them", async () => {
       await expect(
-        client.processes.updateVariables("Proc", [
-          { name: "v1", type: "String", position: 1 },
-          { name: "NVALUE", type: "Numeric", position: 0 },
-          { name: "VALUE_IS_STRING", type: "Numeric", position: 0 },
-        ]),
+        client.processes.update("Proc", {
+          variables: [
+            { name: "v1", type: "String", position: 1 },
+            { name: "NVALUE", type: "Numeric", position: 0 },
+            { name: "VALUE_IS_STRING", type: "Numeric", position: 0 },
+          ],
+        }),
       ).rejects.toThrow(/NVALUE, VALUE_IS_STRING are reserved/);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it("lets other casings through, as TM1 does", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
-      await client.processes.updateVariables("Proc", [
-        { name: "nvalue", type: "Numeric", position: 1 },
-      ]);
+      await client.processes.update("Proc", {
+        variables: [{ name: "nvalue", type: "Numeric", position: 1 }],
+      });
       expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
   });
@@ -538,11 +542,11 @@ describe("TM1Client – Process Execution Methods", () => {
       expect(calledUrl).toContain("/Processes('My.Proc')/Code/$value");
     });
 
-    it("updateCodeBlob PATCHes { Code } to the process entity", async () => {
+    it("update with a blob PATCHes { Code } to the process entity", async () => {
       fetchSpy.mockResolvedValueOnce(mock204Response());
       const blob = "#region Prolog\r\nsX=1;\r\n#endregion";
 
-      await client.processes.updateCodeBlob("My.Proc", blob);
+      await client.processes.update("My.Proc", { code: blob });
 
       const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
       expect(url).toContain("/Processes('My.Proc')");

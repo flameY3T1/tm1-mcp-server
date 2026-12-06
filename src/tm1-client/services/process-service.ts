@@ -158,8 +158,12 @@ export interface ProcessVariableLayout {
 
 /** Parts of a process to write. An undefined part keeps the server's value. */
 export interface ProcessUpdate {
-  /** Tabs to replace, or a native `#region` blob that replaces all four. */
-  code?: Partial<ProcessCode> | string | undefined;
+  /**
+   * Tabs to replace (an undefined tab is kept), or a native `#region` blob:
+   * TM1 parses its markers and replaces all four tabs, clearing a tab whose
+   * region is absent. `Code/$value` cannot be written, so this is the path.
+   */
+  code?: { [K in keyof ProcessCode]?: string | undefined } | string | undefined;
   parameters?: ProcessParameter[] | undefined;
   variables?: ProcessVariable[] | undefined;
   variablesUIData?: string[] | undefined;
@@ -602,20 +606,6 @@ export class ProcessService {
   }
 
   /**
-   * Write HasSecurityAccess and the Architect action settings in one PATCH.
-   * An undefined field is left out, so the server keeps its value.
-   */
-  async updateDeployMeta(
-    processName: string,
-    meta: {
-      hasSecurityAccess?: boolean | undefined;
-      uiData?: string | undefined;
-    },
-  ): Promise<void> {
-    await this.update(processName, meta);
-  }
-
-  /**
    * Write any parts of a process in ONE PATCH. TM1 applies it whole or not at
    * all: a rejected PATCH leaves code, parameters and variables as they were
    * (measured on 11.8 and 12.5, 2026-12-06), where one PATCH per part left the
@@ -887,17 +877,6 @@ export class ProcessService {
   }
 
   /**
-   * Update one or more code tabs of a TI process (partial update).
-   * PATCH /api/v1/Processes('{name}') with only the tabs to update.
-   */
-  async updateCode(
-    processName: string,
-    code: Partial<ProcessCode>,
-  ): Promise<void> {
-    await this.update(processName, { code });
-  }
-
-  /**
    * Read the whole process code as TM1's native `#region <Tab>` / `#endregion`
    * blob. GET /api/v1/Processes('{name}')/Code/$value (text/plain). Empty tabs
    * are omitted by the server; newlines are CRLF.
@@ -905,28 +884,6 @@ export class ProcessService {
   async getCodeBlob(processName: string): Promise<string> {
     const path = `${processUrl(processName)}/Code/$value`;
     return this.http.requestRaw("GET", path);
-  }
-
-  /**
-   * Write the whole process code from a native `#region` blob. PATCH
-   * /api/v1/Processes('{name}') { Code }. The server parses the region markers
-   * and does a FULL replace of all four tabs — tabs whose region is absent are
-   * cleared. `$value` PUT is not supported by TM1, so this JSON PATCH is the
-   * only write path.
-   */
-  async updateCodeBlob(processName: string, blob: string): Promise<void> {
-    await this.update(processName, { code: blob });
-  }
-
-  /**
-   * Set HasSecurityAccess flag on process.
-   * PATCH /api/v1/Processes('{name}') { HasSecurityAccess }.
-   */
-  async updateSecurityAccess(
-    processName: string,
-    hasSecurityAccess: boolean,
-  ): Promise<void> {
-    await this.update(processName, { hasSecurityAccess });
   }
 
   /**
@@ -1058,17 +1015,6 @@ export class ProcessService {
   }
 
   /**
-   * Update the data source configuration of a TI process.
-   * PATCH /api/v1/Processes('{name}') with DataSource object.
-   */
-  async updateDataSource(
-    processName: string,
-    dataSource: DataSource,
-  ): Promise<void> {
-    await this.update(processName, { dataSource });
-  }
-
-  /**
    * Get the variables (column-mapped names) of a TI process.
    * GET /api/v1/Processes('{name}')/Variables
    */
@@ -1156,31 +1102,6 @@ export class ProcessService {
       byProcess.set(p.Name, (p.Variables ?? []).map(decodeVariable));
     }
     return byProcess;
-  }
-
-  /**
-   * Update the variables of a TI process (column-name mapping for ASCII/ODBC sources).
-   * Required after setting an ASCII DataSource.
-   * PATCH /api/v1/Processes('{name}') with Variables array.
-   */
-  async updateVariables(
-    processName: string,
-    vars: ProcessVariable[] | undefined,
-    variablesUIData?: string[],
-  ): Promise<void> {
-    // undefined = leave the variables alone and patch only the column layout.
-    await this.update(processName, { variables: vars, variablesUIData });
-  }
-
-  /**
-   * Update the parameters of a TI process.
-   * PATCH /api/v1/Processes('{name}') with Parameters array.
-   */
-  async updateParameters(
-    processName: string,
-    params: ProcessParameter[],
-  ): Promise<void> {
-    await this.update(processName, { parameters: params });
   }
 
   /**

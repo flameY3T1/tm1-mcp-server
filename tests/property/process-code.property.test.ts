@@ -129,7 +129,7 @@ describe("Property 10: Partielle Tab-Aktualisierung", () => {
         const client = makeClient(f);
         const partialCode: Record<string, string> = {};
         for (const tab of tabSubset) partialCode[tab] = newCode;
-        await client.processes.updateCode("TestProcess", partialCode);
+        await client.processes.update("TestProcess", { code: partialCode });
 
         expect(f).toHaveBeenCalledOnce();
         const [, opts] = f.mock.calls[0];
