@@ -13,8 +13,8 @@ import { AuditNamingResultSchema } from "../schemas/items.js";
 import { READ_ONLY } from "../annotations.js";
 import { defineTool } from "../define-tool.js";
 
-// Per-hierarchy / per-cube listings in flight at once. Low because an element
-// scan makes the server filter the whole hierarchy.
+// Element scans in flight at once. Low because each one makes the server
+// filter the whole hierarchy.
 const LIST_CONCURRENCY = 4;
 
 interface Finding {
@@ -307,18 +307,9 @@ export const registerAuditNaming = defineTool({
       const pairs = dimensionsForChildren.flatMap((d) =>
         d.hierarchies.map((h) => ({ d, h })),
       );
-      // One request for every hierarchy; should the server refuse the bundled
-      // expand, the per-hierarchy listing answers with its own error handling.
-      const all = await tm1Client.subsets.listAllNames().catch(() => null);
-      const lists = all
-        ? pairs.map(({ d, h }) => all.get(`${d.name}|${h}`) ?? [])
-        : (
-            await mapWithConcurrency(pairs, LIST_CONCURRENCY, ({ d, h }) =>
-              tm1Client.subsets.list(d.name, h),
-            )
-          ).map((subs) => subs.map((s) => s.name));
-      pairs.forEach(({ d, h }, i) => {
-        for (const name of lists[i]!) {
+      const all = await tm1Client.subsets.listAllNames();
+      pairs.forEach(({ d, h }) => {
+        for (const name of all.get(`${d.name}|${h}`) ?? []) {
           if (!includeControl && isControlName(name)) continue;
           count++;
           addIfInvalid(name, "subset", `${d.name} / ${h}`);
@@ -369,17 +360,9 @@ export const registerAuditNaming = defineTool({
         ? cubes
         : cubes.filter((c) => !isControlName(c.name));
       let count = 0;
-      // Same pattern as subsets: one bundled request, per-cube fallback.
-      const all = await tm1Client.views.listAllNames().catch(() => null);
-      const lists = all
-        ? filteredCubes.map((c) => all.get(c.name) ?? [])
-        : (
-            await mapWithConcurrency(filteredCubes, LIST_CONCURRENCY, (c) =>
-              tm1Client.views.list(c.name),
-            )
-          ).map((views) => views.map((v) => v.name));
-      filteredCubes.forEach((c, i) => {
-        for (const name of lists[i]!) {
+      const all = await tm1Client.views.listAllNames();
+      filteredCubes.forEach((c) => {
+        for (const name of all.get(c.name) ?? []) {
           if (!includeControl && isControlName(name)) continue;
           count++;
           addIfInvalid(name, "view", c.name);
