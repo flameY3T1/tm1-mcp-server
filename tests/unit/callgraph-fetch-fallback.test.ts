@@ -1,19 +1,15 @@
 // P7 / K6 / T-9 — the catch-everything feature fallback.
 //
-// `ProcessService.fetchForCallgraph()` probes up to four OData query shapes.
-// Before this suite it caught EVERY error and advanced to the next, broader
-// query: an expired session, a request timeout or a security denial all bought
+// `ProcessService.fetchForCallgraph()` once probed up to four OData query
+// shapes and caught EVERY error to advance to the next, broader query: an expired session, a request timeout or a security denial all bought
 // three more full `/Processes` scans (~4 × 30 s worst case), and a later shape
 // that happened to answer masked the real first error. A denial in particular
 // degraded into an empty process list, which the callgraph then cached as
 // "this model has no processes".
 //
-// The rules asserted here:
-//   1. systemic failures (auth / transport / timeout) surface immediately,
-//   2. permission denials surface immediately and never become an empty list,
-//   3. only a query-SHAPE rejection advances to the next variant,
-//   4. the shape that worked is remembered per connection, so the probe is
-//      paid once instead of once per callgraph build.
+// It now sends one query, which 11.8 and 12.5 both answer. The rules asserted
+// here: every failure (auth / transport / timeout / denial / a refused query)
+// surfaces after that one request and never becomes an empty list.
 //
 // `ViewService.list()` had the same blanket-catch shape (view-service.ts:43)
 // and is covered at the bottom of this file.
@@ -62,7 +58,7 @@ function mockResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
-/** TM1 refusing the query SHAPE — an unparsable $select/$expand comes back 400. */
+/** TM1 refusing the query — an unparsable $select/$expand comes back 400. */
 const shapeRejection = (): Response =>
   mockResponse(
     { error: { message: "Invalid $select clause: 'Parameters'" } },
@@ -152,43 +148,7 @@ describe("ProcessService.fetchForCallgraph — fallback discipline (P7/K6/T-9)",
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("still falls back when the server rejects the query SHAPE", async () => {
-    // The one error class the fallback exists for: an older/stricter TM1 that
-    // cannot parse this $select. Then, and only then, try the next variant.
-    fetchSpy
-      .mockResolvedValueOnce(shapeRejection())
-      .mockResolvedValueOnce(processPayload());
-
-    const rows = await client.processes.fetchForCallgraph();
-
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.name).toBe("Load.Sales");
-    expect(rows[0]?.parameters).toEqual(["pYear"]);
-  });
-
-  it("reuses the query variant that worked on a second call", async () => {
-    // P7: the probe must be paid once per connection, not once per callgraph
-    // build. Variant 0 is rejected, variant 1 answers — the next call must go
-    // straight to variant 1 with a single round trip.
-    fetchSpy
-      .mockResolvedValueOnce(shapeRejection())
-      .mockResolvedValueOnce(processPayload());
-
-    await client.processes.fetchForCallgraph();
-    const learnedUrl = fetchSpy.mock.calls[1]?.[0] as string;
-
-    fetchSpy.mockClear();
-    fetchSpy.mockResolvedValueOnce(processPayload());
-    await client.processes.fetchForCallgraph();
-
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(fetchSpy.mock.calls[0]?.[0]).toBe(learnedUrl);
-  });
-
-  it("re-probes the shape but keeps the filter when includeControl flips", async () => {
-    // The cached verdict is about the QUERY SHAPE, not about the filter — the
-    // remembered variant has to be reusable for both includeControl values.
+  it("drops the control filter when includeControl is set", async () => {
     fetchSpy.mockResolvedValueOnce(processPayload());
     await client.processes.fetchForCallgraph(false);
 
@@ -200,16 +160,16 @@ describe("ProcessService.fetchForCallgraph — fallback discipline (P7/K6/T-9)",
     expect(fetchSpy.mock.calls[0]?.[0]).not.toContain("startswith");
   });
 
-  it("throws the last shape rejection when no variant is accepted", async () => {
+  it("surfaces a query rejection after one request", async () => {
     fetchSpy.mockResolvedValue(shapeRejection());
 
     await expect(client.processes.fetchForCallgraph()).rejects.toThrow(
       /Invalid \$select clause/,
     );
-    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces a real error on a variant that already worked, instead of re-walking the list", async () => {
+  it("surfaces a denial on a later call too", async () => {
     fetchSpy.mockResolvedValueOnce(processPayload());
     await client.processes.fetchForCallgraph();
 

@@ -18,11 +18,7 @@ import type {
   ProcessVariable,
 } from "../../types.js";
 import type { RequestOptions, TM1HttpClient } from "../http.js";
-import {
-  isUnsupportedQueryShape,
-  rethrowIfSystemic,
-  rethrowIfSystemicOrDenied,
-} from "./fallback.js";
+import { rethrowIfSystemic } from "./fallback.js";
 import { classifyExecution } from "./process-status.js";
 import { ignoredColumnsOf } from "../../lib/variables-ui-data.js";
 import {
@@ -201,25 +197,10 @@ function encodeParameter(p: ProcessParameter): Record<string, unknown> {
   };
 }
 
-/**
- * The OData query shapes `fetchForCallgraph` will accept, richest first. Each
- * later entry gives up something the previous one asked for, so a stricter or
- * older TM1 that cannot parse one shape can still be served by the next.
- *
- * The list is a ladder of CAPABILITY, nothing else: walking down it is only
- * ever a valid response to the server rejecting the query shape itself.
- */
-const CALLGRAPH_QUERY_SHAPES: ReadonlyArray<(filter: string) => string> = [
-  (f) =>
-    `/api/v1/Processes?$select=Name,PrologProcedure,MetadataProcedure,DataProcedure,EpilogProcedure,Parameters${f}`,
-  (f) =>
-    `/api/v1/Processes?$select=Name,PrologProcedure,MetadataProcedure,DataProcedure,EpilogProcedure,Parameters&$expand=Parameters($select=Name,Value,Type)${f}`,
-  (f) => `/api/v1/Processes?$expand=Parameters${f}`,
-  // Last resort: no parameter metadata at all. Callgraph edges still resolve;
-  // parameter-default folding degrades.
-  (f) =>
-    `/api/v1/Processes?$select=Name,PrologProcedure,MetadataProcedure,DataProcedure,EpilogProcedure${f}`,
-];
+// Code and parameters of every process in one request (`fetchForCallgraph`).
+// Answered by 11.8 and 12.5 alike.
+const callgraphQuery = (filter: string): string =>
+  `/api/v1/Processes?$select=Name,PrologProcedure,MetadataProcedure,DataProcedure,EpilogProcedure,Parameters${filter}`;
 
 type RawCallgraphProcess = {
   Name?: string;
@@ -235,15 +216,6 @@ type RawCallgraphProcess = {
 };
 
 export class ProcessService {
-  /**
-   * Index into `CALLGRAPH_QUERY_SHAPES` that this connection answered, or
-   * `null` while unprobed — the same tri-state verdict `BatchService.supported`
-   * keeps, for the same reason. Probing costs up to four full `/Processes`
-   * scans, so it must be paid once per connection and not once per callgraph
-   * build (P7).
-   */
-  private callgraphShape: number | null = null;
-
   constructor(private readonly http: TM1HttpClient) {}
 
   /**
@@ -538,8 +510,7 @@ export class ProcessService {
    * The two UI-only properties TM1 stores but does not declare: `UIData`
    * (Architect cube/data action settings) and `VariablesUIData` (per-column
    * state, including which columns are ignored). Both have to be named in
-   * `$select`; a server that rejects the query shape yields an empty result
-   * rather than an error, since neither is required to use the process.
+   * `$select`.
    */
   async getUIData(processName: string): Promise<{
     uiData?: string;
@@ -547,29 +518,22 @@ export class ProcessService {
   }> {
     const path =
       `${processUrl(processName)}` + `?$select=UIData,VariablesUIData`;
-    try {
-      const r = await this.http.request<{
-        UIData?: string;
-        VariablesUIData?: string[];
-      }>("GET", path);
-      return {
-        ...(r.UIData !== undefined ? { uiData: r.UIData } : {}),
-        ...(r.VariablesUIData !== undefined
-          ? { variablesUIData: r.VariablesUIData }
-          : {}),
-      };
-    } catch (e) {
-      rethrowIfSystemic(e);
-      if (!isUnsupportedQueryShape(e)) throw e;
-      return {};
-    }
+    const r = await this.http.request<{
+      UIData?: string;
+      VariablesUIData?: string[];
+    }>("GET", path);
+    return {
+      ...(r.UIData !== undefined ? { uiData: r.UIData } : {}),
+      ...(r.VariablesUIData !== undefined
+        ? { variablesUIData: r.VariablesUIData }
+        : {}),
+    };
   }
 
   /**
    * The process as TM1 REST sends it for the git `.json`: everything needed to
    * rebuild it except the code, in the server's key order, `@odata.*` removed.
-   * `UIData` and `VariablesUIData` must be named — a plain GET omits them. A
-   * server that rejects them in `$select` yields the payload without them.
+   * `UIData` and `VariablesUIData` must be named — a plain GET omits them.
    * The data source password stays in (ciphertext on 11.8, plain on v12);
    * the serializer decides whether it reaches the file.
    */
@@ -583,26 +547,13 @@ export class ProcessService {
       r.Variables ??= [];
       return r as unknown as NativeProcessHeader;
     };
-    try {
-      return strip(
-        await this.http.request<Record<string, unknown>>(
-          "GET",
-          base +
-            "Name,HasSecurityAccess,UIData,VariablesUIData,DataSource,Parameters,Variables",
-        ),
-      );
-    } catch (e) {
-      // A v11 denial is a 400 too; retrying would report the wrong error or
-      // quietly drop UIData.
-      rethrowIfSystemicOrDenied(e);
-      if (!isUnsupportedQueryShape(e)) throw e;
-      return strip(
-        await this.http.request<Record<string, unknown>>(
-          "GET",
-          base + "Name,HasSecurityAccess,DataSource,Parameters,Variables",
-        ),
-      );
-    }
+    return strip(
+      await this.http.request<Record<string, unknown>>(
+        "GET",
+        base +
+          "Name,HasSecurityAccess,UIData,VariablesUIData,DataSource,Parameters,Variables",
+      ),
+    );
   }
 
   /**
@@ -658,71 +609,8 @@ export class ProcessService {
   }
 
   /**
-   * Run the callgraph fetch against the query shape this connection accepts,
-   * discovering it on first use.
-   *
-   * The discovery loop used to catch EVERY error and move on to the next,
-   * broader query. That turned an expired session, a request timeout or a
-   * security denial into three more full-collection scans (~4 × 30 s worst
-   * case, P7) and — worse — let a later shape that happened to answer mask the
-   * real first error (K6/T-9). Two guards now bound it:
-   *
-   *   - `rethrowIfSystemicOrDenied` — transport/auth/timeout failures and
-   *     permission denials leave immediately. A denial in particular must never
-   *     become an empty process list: the callgraph would cache "this model has
-   *     no processes" as truth.
-   *   - `isUnsupportedQueryShape` — of what is left, only TM1 refusing the
-   *     query shape justifies asking again in another form.
-   */
-  private async fetchCallgraphBody(
-    filter: string,
-  ): Promise<{ value: RawCallgraphProcess[] }> {
-    type Body = { value: RawCallgraphProcess[] };
-    const shapeAt = (i: number): string => {
-      const build = CALLGRAPH_QUERY_SHAPES[i];
-      if (build === undefined)
-        throw new Error(`No callgraph query shape at index ${i}`);
-      return build(filter);
-    };
-
-    if (this.callgraphShape !== null) {
-      try {
-        return await this.http.request<Body>(
-          "GET",
-          shapeAt(this.callgraphShape),
-        );
-      } catch (e) {
-        // A shape this server has already answered cannot suddenly be
-        // "unsupported" — mirrors BatchService, where a 400 after the first
-        // success means the request was bad, not the feature missing. Drop the
-        // verdict so a genuinely changed server is re-probed next call, and let
-        // the error surface instead of silently re-walking the ladder.
-        this.callgraphShape = null;
-        throw e;
-      }
-    }
-
-    let lastErr: unknown;
-    for (let i = 0; i < CALLGRAPH_QUERY_SHAPES.length; i++) {
-      try {
-        const body = await this.http.request<Body>("GET", shapeAt(i));
-        this.callgraphShape = i;
-        return body;
-      } catch (e) {
-        rethrowIfSystemicOrDenied(e);
-        if (!isUnsupportedQueryShape(e)) throw e;
-        lastErr = e;
-      }
-    }
-    throw lastErr instanceof Error
-      ? lastErr
-      : new Error(String(lastErr ?? "Processes fetch failed"));
-  }
-
-  /**
    * Fetch every TI process with code AND parameter metadata for callgraph
-   * indexing. Single round trip once the connection's usable OData query shape
-   * is known — see `fetchCallgraphBody` for the discovery rules.
+   * indexing, in one round trip.
    */
   async fetchForCallgraph(includeControl = false): Promise<
     Array<{
@@ -736,7 +624,10 @@ export class ProcessService {
     }>
   > {
     const filter = includeControl ? "" : NOT_CONTROL;
-    const body = await this.fetchCallgraphBody(filter);
+    const body = await this.http.request<{ value: RawCallgraphProcess[] }>(
+      "GET",
+      callgraphQuery(filter),
+    );
     return (body.value ?? [])
       .map((p) => {
         const parameters = (p.Parameters ?? [])
@@ -1036,31 +927,17 @@ export class ProcessService {
   async getVariableLayout(processName: string): Promise<ProcessVariableLayout> {
     const path =
       `${processUrl(processName)}` + `?$select=Variables,VariablesUIData`;
-    try {
-      const r = await this.http.request<{
-        Variables?: RawProcessVariable[];
-        VariablesUIData?: string[];
-      }>("GET", path);
-      return {
-        variables: (r.Variables ?? []).map(decodeVariable),
-        ignoredColumns: ignoredColumnsOf(r.VariablesUIData),
-        ...(r.VariablesUIData !== undefined
-          ? { variablesUIData: r.VariablesUIData }
-          : {}),
-      };
-    } catch (e) {
-      rethrowIfSystemic(e);
-      if (!isUnsupportedQueryShape(e)) throw e;
-      // A server that will not answer the $select still answers the plain
-      // collection — variables without the ignore information beat no answer.
-      const response = await this.http.request<{
-        value: RawProcessVariable[];
-      }>("GET", `${processUrl(processName)}/Variables`);
-      return {
-        variables: response.value.map(decodeVariable),
-        ignoredColumns: [],
-      };
-    }
+    const r = await this.http.request<{
+      Variables?: RawProcessVariable[];
+      VariablesUIData?: string[];
+    }>("GET", path);
+    return {
+      variables: (r.Variables ?? []).map(decodeVariable),
+      ignoredColumns: ignoredColumnsOf(r.VariablesUIData),
+      ...(r.VariablesUIData !== undefined
+        ? { variablesUIData: r.VariablesUIData }
+        : {}),
+    };
   }
 
   /**

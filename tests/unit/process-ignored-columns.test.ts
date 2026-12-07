@@ -107,27 +107,6 @@ describe("ProcessService.getVariableLayout", () => {
     ]);
   });
 
-  it("falls back to the plain collection when the $select is refused", async () => {
-    const { svc, paths } = makeService((_method, path) => {
-      if (path.includes("$select")) {
-        throw new TM1Error({
-          code: TM1ErrorCode.TM1_ERROR,
-          message: "bad query option",
-          httpStatus: 400,
-        });
-      }
-      return { value: [{ Name: "vsCustomer", Type: "String", Position: 1 }] };
-    });
-
-    const layout = await svc.getVariableLayout("Load.Sales");
-
-    expect(paths[1]).toBe("/api/v1/Processes('Load.Sales')/Variables");
-    expect(layout.variables).toHaveLength(1);
-    // No UI data means no claim about ignored columns, not "there are none".
-    expect(layout.ignoredColumns).toEqual([]);
-    expect(layout.variablesUIData).toBeUndefined();
-  });
-
   it("does not turn an auth failure into a downgrade", async () => {
     const { svc, paths } = makeService(() => {
       throw new TM1Error({
@@ -204,24 +183,5 @@ describe("ProcessService.copy", () => {
     expect(posted.VariablesUIData).toEqual([IGNORED, NORMAL_STRING]);
     expect(posted.UIData).toBe("CubeAction=1511\f");
     expect(posted["@odata.etag"]).toBeUndefined();
-  });
-
-  it("copies anyway when the server will not serve the UI properties", async () => {
-    const { svc, bodies } = makeService((method, path) => {
-      if (method === "GET" && path.includes("$select")) {
-        throw new TM1Error({
-          code: TM1ErrorCode.TM1_ERROR,
-          message: "bad query option",
-          httpStatus: 400,
-        });
-      }
-      if (method === "GET") return { Name: "Load.Sales" };
-      return undefined;
-    });
-
-    await svc.copy("Load.Sales", "Load.Sales.Copy");
-    const posted = bodies[2] as Record<string, unknown>;
-    expect(posted.Name).toBe("Load.Sales.Copy");
-    expect(posted).not.toHaveProperty("VariablesUIData");
   });
 });
