@@ -53,13 +53,19 @@ function isMarkdownPayload(value: unknown): boolean {
 }
 
 // Rewrite a tools/list response so every advertised schema is slimmed.
-function slimToolsListResult(result: unknown): unknown {
+// Tools whose `unavailable` gate names a reason are left out.
+function slimToolsListResult(
+  result: unknown,
+  hidden: (name: unknown) => boolean,
+): unknown {
   if (!result || typeof result !== "object") return result;
   const listing = result as { tools?: unknown };
   if (!Array.isArray(listing.tools)) return result;
   // Array.isArray widens an `unknown` to `any[]`; name the element type so the
   // map below stays checked.
-  const tools = listing.tools as unknown[];
+  const tools = (listing.tools as unknown[]).filter(
+    (entry) => !hidden((entry as { name?: unknown } | null)?.name),
+  );
   return {
     ...listing,
     tools: tools.map((entry) => {
@@ -76,41 +82,6 @@ function slimToolsListResult(result: unknown): unknown {
       return tool;
     }),
   };
-}
-
-// Leave out the tools whose `unavailable` gate names a reason right now.
-function withoutHidden(
-  result: unknown,
-  hidden: (name: unknown) => boolean,
-): unknown {
-  const listing = result as { tools?: unknown } | null;
-  if (!listing || !Array.isArray(listing.tools)) return result;
-  return {
-    ...listing,
-    tools: (listing.tools as unknown[]).filter(
-      (entry) => !hidden((entry as { name?: unknown } | null)?.name),
-    ),
-  };
-}
-
-// Slimmed tools/list results, keyed by what was registered. Over HTTP every
-// request builds a new server with the same registrations, and building the
-// listing (the SDK's zod→JSON-Schema conversion plus slimming) measured 11–32
-// ms per call. The key holds each tool's name, description and the identity
-// of its schema objects — the spec's own, so equal across builds — which makes
-// a different registration (another mode, a test's own schema) a different
-// entry. Availability is not part of it: `withoutHidden` runs on every call.
-const listingCache = new Map<string, unknown>();
-const objectIds = new WeakMap<object, number>();
-let nextObjectId = 0;
-function objectId(o: unknown): number | string {
-  if (!o || typeof o !== "object") return String(o);
-  let id = objectIds.get(o);
-  if (id === undefined) {
-    id = nextObjectId++;
-    objectIds.set(o, id);
-  }
-  return id;
 }
 
 // SDK REACH — isolated here on purpose.
@@ -137,10 +108,7 @@ function objectId(o: unknown): number | string {
 // The SDK installs that handler in the McpServer CONSTRUCTOR when the options
 // declare `capabilities.tools` — before anything here can run. That case is
 // refused up front instead of shipping an unfiltered list unnoticed.
-function installToolsListSlimming(
-  server: McpServer,
-  registrations: readonly string[],
-): void {
+function installToolsListSlimming(server: McpServer): void {
   const lowLevel = server.server as unknown as {
     setRequestHandler: (
       schema: unknown,
@@ -161,19 +129,13 @@ function installToolsListSlimming(
       originalSetRequestHandler(schema, handler);
       return;
     }
-    originalSetRequestHandler(schema, async (...args: unknown[]) => {
-      const key = registrations.join("\u0001");
-      let slimmed = listingCache.get(key);
-      if (slimmed === undefined) {
-        slimmed = slimToolsListResult(await handler(...args));
-        listingCache.set(key, slimmed);
-      }
-      return withoutHidden(
-        slimmed,
+    originalSetRequestHandler(schema, async (...args: unknown[]) =>
+      slimToolsListResult(
+        await handler(...args),
         (name) =>
           typeof name === "string" && isToolUnavailable(server.server, name),
-      );
-    });
+      ),
+    );
   };
 }
 
@@ -196,8 +158,7 @@ export function withAnnotations(
   // exercise the same wire shape real clients get.
   responseMode: "legacy" | "structured" = "legacy",
 ): McpServer {
-  const registrations: string[] = [];
-  installToolsListSlimming(server, registrations);
+  installToolsListSlimming(server);
 
   const originalRegisterTool = server.registerTool.bind(server) as (
     ...args: unknown[]
@@ -388,9 +349,6 @@ export function withAnnotations(
           annotations: annot,
         };
         if (outputSchema) config.outputSchema = outputSchema;
-        registrations.push(
-          `${name}\u0000${description}\u0000${objectId(inputSchema)}\u0000${objectId(outputSchema)}`,
-        );
         return originalRegisterTool(name, config, wrappedCb);
       };
     },

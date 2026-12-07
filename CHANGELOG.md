@@ -33,9 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   process, a chore or a view no longer does. Deploying (creating or patching processes, rules,
   chores) still does. TI that rewrites code or rules itself is not seen: call
   `tm1_invalidate_callgraph_cache` after such a run.
-- **`tools/list` is built once per registration set.** Over HTTP every request builds a new server;
-  the slimmed listing is now reused across them, about 15 ms less per `tools/list`. The sandbox
-  availability filter still runs on every call.
 - **`tm1_search_code` with `tabs` fetches only those procedures.** A search of one tab used to load
   all four from every process.
 - **`tm1_audit_feeders` reads only the consolidated elements of a fed dimension.** The

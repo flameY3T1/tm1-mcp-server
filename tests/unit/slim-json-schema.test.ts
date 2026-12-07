@@ -222,31 +222,6 @@ describe("tools/list advertises slimmed schemas", () => {
     ).toBe(false);
   });
 
-  // The slimmed listing is cached per registration set, shared across server
-  // builds (HTTP builds one per request). A different registration of the same
-  // tool name must never be answered from another build's entry.
-  it("serves each registration its own cached listing", async () => {
-    const build = (description: string) => {
-      const server = new McpServer({ name: "test", version: "0.0.0" });
-      const wrapped = withAnnotations(server, mockLogger, "readwrite");
-      (wrapped.tool as (...a: unknown[]) => unknown)(
-        TOOL,
-        description,
-        inputShape,
-        handler,
-      );
-      return server;
-    };
-    const desc = async (d: string) =>
-      (await listTools(build(d))).tools.find((t) => t.name === TOOL)
-        ?.description;
-
-    expect(await desc("first")).toBe("first");
-    expect(await desc("second")).toBe("second");
-    // A repeat of the first registration is served (from cache) unchanged.
-    expect(await desc("first")).toBe("first");
-  });
-
   it("refuses a server whose tools/list was installed before the wrap", () => {
     // Declaring the capability makes the SDK install tools/list in the
     // constructor. The real server did exactly that, and slimming was off
