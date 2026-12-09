@@ -445,9 +445,10 @@ export class ElementService {
    * rebuilt: a child that does not exist (404), a String child (400), an
    * element in its own subtree (400 DimensionHasCircularReferences). Measured
    * on 11.8 and 12.5. Reads the hierarchy only when a child is not in the
-   * list, and returns that read for pass 1 to reuse.
-   * shortcut: a cycle through existing edges this call does not replace is
-   * left to TM1; finding it means reading every edge of the hierarchy.
+   * list, and returns that read for pass 1 to reuse. Reads the edges only
+   * when a child is a consolidation that keeps its children: only then can a
+   * cycle run through edges this call does not replace (live 2026-12-09: TM1
+   * refused it in pass 3, after pass 2 had already changed the types).
    */
   private async checkComponents(
     baseUrl: string,
@@ -483,6 +484,30 @@ export class ElementService {
           problems.push(`${where} is a String element, which TM1 refuses`);
       }
     }
+    // The edges after this call: the new components, plus the server's edges
+    // under every consolidation that keeps its children.
+    const graph = new Map(kids);
+    const keepsKids = [...kids.values()].flat().some((c) => {
+      const k = tm1NameKey(c);
+      return (
+        !kids.has(k) && (type.get(k) ?? present?.get(k)) === "Consolidated"
+      );
+    });
+    if (keepsKids) {
+      const edges = await this.http.request<{
+        value: Array<{ ParentName: string; ComponentName: string }>;
+      }>(
+        "GET",
+        `${baseUrl.slice(0, -"Elements".length)}Edges?$select=ParentName,ComponentName`,
+      );
+      for (const { ParentName, ComponentName } of edges.value) {
+        const p = tm1NameKey(ParentName);
+        if (kids.has(p) || (type.has(p) && type.get(p) !== "Consolidated"))
+          continue;
+        if (!label.has(p)) label.set(p, ParentName);
+        graph.set(p, [...(graph.get(p) ?? []), ComponentName]);
+      }
+    }
     const state = new Map<string, "open" | "done">();
     const walk = (k: string, path: string[]): void => {
       if (state.get(k) === "done") return;
@@ -494,8 +519,8 @@ export class ElementService {
         return;
       }
       state.set(k, "open");
-      for (const c of kids.get(k) ?? [])
-        if (kids.has(tm1NameKey(c)))
+      for (const c of graph.get(k) ?? [])
+        if (graph.has(tm1NameKey(c)))
           walk(tm1NameKey(c), [...path, label.get(k)!]);
       state.set(k, "done");
     };

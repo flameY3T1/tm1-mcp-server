@@ -25,6 +25,8 @@ interface FakeOpts {
   throwOnBatch?: Error;
   /** Refuse an Elements POST with this error. */
   rejectCreate?: (list: Created[]) => TM1Error | undefined;
+  /** The hierarchy's edges: [parent, component]. */
+  edges?: Array<[string, string]>;
 }
 
 const exists = (name: string) =>
@@ -71,6 +73,16 @@ function makeService(opts: FakeOpts = {}): {
         for (const e of list) store.set(e.Name, e.Type);
         return { value: [] } as T;
       }
+      if (
+        method === "GET" &&
+        path.endsWith("/Edges?$select=ParentName,ComponentName")
+      )
+        return {
+          value: (opts.edges ?? []).map(([ParentName, ComponentName]) => ({
+            ParentName,
+            ComponentName,
+          })),
+        } as T;
       if (method === "GET" && path.endsWith("/Elements?$select=Name,Type"))
         return {
           value: [...store].map(([Name, Type]) => ({ Name, Type })),
@@ -299,8 +311,9 @@ describe("ElementService.bulkUpsert — components checked before writing", () =
   const refused = async (
     elements: ElementCreate[],
     existing: Record<string, string> = {},
+    edges: Array<[string, string]> = [],
   ) => {
-    const { svc, posts, batches } = makeService({ existing });
+    const { svc, posts, batches } = makeService({ existing, edges });
     const err = await svc.bulkUpsert("Dim", "Dim", elements).catch((e) => e);
     expect(err).toMatchObject({ code: TM1ErrorCode.VALIDATION_ERROR });
     expect(posts).toEqual([]);
@@ -387,6 +400,47 @@ describe("ElementService.bulkUpsert — components checked before writing", () =
       },
     ]);
     expect(cycle).toContain("circular components: A > B > C > A");
+  });
+
+  it("a cycle through edges already on the server", async () => {
+    // Total > A exists; making A a consolidation over Total closes the loop.
+    const msg = await refused(
+      [
+        {
+          name: "A",
+          type: "Consolidated",
+          components: [{ name: "Total", weight: 1 }],
+        },
+      ],
+      { A: "Numeric", B: "Numeric", Total: "Consolidated" },
+      [
+        ["Total", "A"],
+        ["Total", "B"],
+      ],
+    );
+    expect(msg).toContain("circular components: A > Total > A");
+  });
+
+  it("ignores server edges this call replaces", async () => {
+    // Total's old child A is replaced by B, so A over Total is no cycle.
+    const { svc } = makeService({
+      existing: { A: "Numeric", B: "Numeric", Total: "Consolidated" },
+      edges: [["Total", "A"]],
+    });
+    await expect(
+      svc.bulkUpsert("Dim", "Dim", [
+        {
+          name: "Total",
+          type: "Consolidated",
+          components: [{ name: "B", weight: 1 }],
+        },
+        {
+          name: "A",
+          type: "Consolidated",
+          components: [{ name: "Total", weight: 1 }],
+        },
+      ]),
+    ).resolves.toBeDefined();
   });
 
   it("reads the hierarchy only for children outside the list, and reuses that read", async () => {
