@@ -384,9 +384,7 @@ export const registerDiffProcesses = defineTool({
       .optional()
       .default(true)
       .describe(
-        "Redact credential literals on BOTH sides before diffing (so a cred present on only one side can't leak via the diff). " +
-          "Masks the password arg of ODBCOpen() and quoted values assigned to credential-named identifiers (pPwd, sToken, …). " +
-          "Default: true. Set false only when explicitly auditing credentials.",
+        "Mask credential literals (ODBCOpen passwords, quoted values of credential-named variables) in both sides before diffing. Default true; set false only to audit credentials.",
       ),
   },
   handler: async (

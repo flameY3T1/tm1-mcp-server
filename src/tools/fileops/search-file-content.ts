@@ -31,12 +31,10 @@ const SkippedSchema = z.object({
 export const registerSearchFileContent = defineTool({
   name: "tm1_search_file_content",
   description: [
-    "Search inside the Excel workbooks (.xlsx/.xlsm) stored on the TM1 server — cell formulas and cell values — and return only the matching cells.",
-    "Walks the folder recursively, reads each workbook in the MCP server's memory; no file is written and no bytes pass through the conversation.",
-    "Formulas read as Excel shows them, without the `_xll.` prefix stored for add-in functions.",
-    "For a formula hit, `refs` holds the cached values of the cells and defined names it refers to, so DBRW($B$1,…) also matches when $B$1 holds the search text.",
-    "Values are those Excel cached at the last save — nothing is recalculated. Legacy .xls/.xlsb and encrypted workbooks are reported under `skipped`.",
-    "Use container='applications' for workbooks uploaded through PAW/PAfE.",
+    "Search the cell formulas and values of the Excel workbooks (.xlsx/.xlsm) on the TM1 server and return only the matching cells.",
+    "Walks the folder recursively and reads each workbook in server memory; nothing passes through the conversation.",
+    "Formulas read as Excel shows them, without `_xll.`. For a formula hit, `refs` holds the cached values of the cells and names it refers to, so DBRW($B$1,…) also matches when $B$1 holds the text.",
+    "Values are those cached at the last save. .xls/.xlsb and encrypted workbooks are listed under `skipped`.",
   ],
   annotations: READ_ONLY,
   output: {

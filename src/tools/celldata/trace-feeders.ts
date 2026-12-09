@@ -7,9 +7,9 @@ import { defineTool } from "../define-tool.js";
 export const registerTraceFeeders = defineTool({
   name: "tm1_trace_feeders",
   description: [
-    "Trace the feeders of a cell: returns the cells this cell feeds plus the feeder statements involved — answers 'which feeder statement fires from this cell, and where to'.",
+    "Trace the feeders of a cell: the cells it feeds and the feeder statements involved.",
     "Use when a rule cell stays empty under SKIPCHECK: trace the source cell to see whether its feeder reaches the target.",
-    "Elements are given in cube dimension order (discover with tm1_list_cubes). A bare name addresses the dimension's default hierarchy; write Hierarchy:Element for an alternate one. The split takes the first colon, so an element whose own name contains one is reached by naming its hierarchy: in dimension Region, 'Region:A:B' is element 'A:B' in the default hierarchy.",
+    "Elements in cube dimension order (tm1_list_cubes); see `elements` for alternate hierarchies.",
     "Related: tm1_check_feeders (fed/unfed flags), tm1_audit_feeders (static analysis).",
   ],
   annotations: READ_ONLY,
@@ -19,7 +19,7 @@ export const registerTraceFeeders = defineTool({
     elements: z
       .array(z.string())
       .describe(
-        "Element names for each dimension of the cube, in cube dimension order. Sandboxes may be left out (bound to Base). Prefix with a hierarchy to leave the default one: 'AltHier:Elem'.",
+        "Element names for each dimension of the cube, in cube dimension order. Sandboxes may be left out (bound to Base). Prefix with a hierarchy to leave the default one: 'AltHier:Elem'. The split takes the first colon: 'Region:A:B' is element 'A:B' of hierarchy Region.",
       ),
     timeoutMs: z
       .number()

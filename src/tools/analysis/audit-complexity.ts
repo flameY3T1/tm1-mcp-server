@@ -80,25 +80,14 @@ export const registerAuditComplexity = defineTool({
       .optional()
       .default(0)
       .describe(
-        "Filter: only include entries whose score is >= this value (applied " +
-          "alongside topN, against the rankBy score). Default 0 (no filter). " +
-          "When > 0, surviving " +
-          "process/rules entries also drive status='fail'; at 0, status is " +
-          "informational and only consistency issues (variable clusters, " +
-          "type conflicts) trigger 'fail'.",
+        "Keep only entries scoring >= this (rankBy score). Default 0 = no filter. When > 0, remaining entries set status='fail'; at 0 only consistency issues do.",
       ),
     rankBy: z
       .enum(["scoreV1", "scoreV2"])
       .optional()
       .default("scoreV1")
       .describe(
-        "Which process score drives sort, scoreThreshold, and status. " +
-          "'scoreV1' (default) = loc + 2*branches + 3*maxNesting (size/nesting). " +
-          "'scoreV2' = loc + ifCost + loopCost + hotInLoop: loop nesting " +
-          "multiplies geometrically (nestMult^depth), if cost scales with " +
-          "condition complexity and depth, and hot ops (CellPutN/ASCIIOutput/" +
-          "ExecuteProcess/…) inside loops are penalised. Rules always sort by " +
-          "their own score regardless.",
+        "Score for sort, scoreThreshold and status. 'scoreV1' (default): loc + 2*branches + 3*maxNesting. 'scoreV2' also weights loop nesting geometrically, condition complexity and hot ops inside loops. Rules always sort by their own score.",
       ),
     weights: z
       .object({

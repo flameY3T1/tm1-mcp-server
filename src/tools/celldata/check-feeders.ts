@@ -7,10 +7,10 @@ import { defineTool } from "../define-tool.js";
 export const registerCheckFeeders = defineTool({
   name: "tm1_check_feeders",
   description: [
-    "Check the feeders of a cell: verifies feeder coverage for the cells underlying this cell and returns the problematic ones with a fed flag — fed=false marks a broken or missing feeder (the classic cause of empty consolidated/rule cells). An empty result means no feeder problems were detected (live-verified on 11.8: fully-fed areas return []).",
+    "Check the feeders of a cell: returns the underlying cells with feeder problems, fed=false marking a broken or missing feeder (the classic cause of empty consolidated/rule cells). An empty result means no problems.",
     "Per-cell runtime check; complements tm1_audit_feeders (static rule analysis).",
-    "Elements are given in cube dimension order (discover with tm1_list_cubes). A bare name addresses the dimension's default hierarchy; write Hierarchy:Element for an alternate one. The split takes the first colon, so an element whose own name contains one is reached by naming its hierarchy: in dimension Region, 'Region:A:B' is element 'A:B' in the default hierarchy.",
-    "Related: tm1_trace_feeders (statements involved), tm1_trace_cell_calculation (why has this cell value X).",
+    "Elements in cube dimension order (tm1_list_cubes); see `elements` for alternate hierarchies.",
+    "Related: tm1_trace_feeders (statements involved), tm1_trace_cell_calculation (why a cell has value X).",
   ],
   annotations: READ_ONLY,
   output: CheckFeedersResultSchema,
@@ -19,7 +19,7 @@ export const registerCheckFeeders = defineTool({
     elements: z
       .array(z.string())
       .describe(
-        "Element names for each dimension of the cube, in cube dimension order. Sandboxes may be left out (bound to Base). Prefix with a hierarchy to leave the default one: 'AltHier:Elem'.",
+        "Element names for each dimension of the cube, in cube dimension order. Sandboxes may be left out (bound to Base). Prefix with a hierarchy to leave the default one: 'AltHier:Elem'. The split takes the first colon: 'Region:A:B' is element 'A:B' of hierarchy Region.",
       ),
     timeoutMs: z
       .number()

@@ -7,10 +7,9 @@ import { defineTool } from "../define-tool.js";
 export const registerResolveDefaultMembers = defineTool({
   name: "tm1_resolve_default_members",
   description: [
-    "Resolve N hierarchies' effective default members in parallel from one tool call; pass items:[{dimensionName}] with a single entry for a one-off lookup.",
-    "Designed for view-construction workflows where 8+ slicer dimensions previously required dozens of sequential round-trips.",
-    "Each result carries its own source/confidence/alternatives so callers can audit per-dimension reliability. resolved.name is always the member TM1 uses; source=defined only when a stored default member is in effect.",
-    "Per-item failures surface as result entries with an `error` field instead of `resolved`; the call itself does not fail unless input is empty/invalid.",
+    "Resolve the effective default member of one or more hierarchies in one call (items:[{dimensionName}]).",
+    "resolved.name is always the member TM1 uses; source=defined only when a stored default is in effect. Each item has its own confidence and alternatives.",
+    "A failing item carries `error` instead of `resolved`; the call fails only on empty or invalid input.",
   ],
   annotations: READ_ONLY,
   output: DefaultMembersBulkResultSchema,

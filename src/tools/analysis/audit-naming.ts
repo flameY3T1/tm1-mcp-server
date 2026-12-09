@@ -68,11 +68,7 @@ export const registerAuditNaming = defineTool({
       .array(z.enum(SCOPE_VALUES))
       .optional()
       .describe(
-        "Object kinds to audit. Default: cubes, dimensions, hierarchies, elements, " +
-          "processes, chores. Element scan is per (dimension, hierarchy), paginated via " +
-          "$top/$skip; oversized hierarchies are truncated at maxElementsPerDim and " +
-          "reported in elementsTruncated. 'processVariables' reads all variables in one " +
-          "request; 'views'/'subsets' read all names in one request each.",
+        "Object kinds to audit. Default: cubes, dimensions, hierarchies, elements, processes, chores. Oversized hierarchies are cut at maxElementsPerDim and reported in elementsTruncated.",
       ),
     includeControl: z
       .boolean()
@@ -125,13 +121,7 @@ export const registerAuditNaming = defineTool({
       .optional()
       .default(false)
       .describe(
-        "Aggregate findings instead of returning per-object detail. When true, " +
-          "swaps the `findings` array for `findingsByGroup` — one entry per " +
-          "(objectKind, parent) group with `ruleBreakdown`, `sampleNames` (up to 3), " +
-          "and `totalCount`. Recommended for audit reports on large models (e.g. dims " +
-          "with thousands of element findings) where per-object detail is not needed " +
-          "and `maxFindings`-capped output would be misleading. `truncated` is " +
-          "always false in summary mode since no findings are dropped.",
+        "Replace `findings` with `findingsByGroup`: per (objectKind, parent) a `ruleBreakdown`, up to 3 `sampleNames` and `totalCount`. Use on large models; nothing is dropped, so `truncated` stays false.",
       ),
   },
   handler: async (

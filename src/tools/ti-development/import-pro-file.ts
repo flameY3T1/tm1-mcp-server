@@ -10,8 +10,11 @@ import { defineTool } from "../define-tool.js";
 
 export const registerImportProFile = defineTool({
   name: "tm1_import_pro_file",
-  description:
-    "Parse a TM1 .pro file (Tabs / Parameters / Variables / DataSource) and deploy the process in one call. Provide either filePath (absolute path on the MCP host) or content (the .pro file body as string). Modes: 'create' (fail if exists), 'update' (fail if missing), 'upsert' (default — create or update). A .pro carries an ODBC password only when it came from tm1_export_process_to_pro against a v12 database, which writes it in clear; TM1's own Datadir .pro encodes slot 565 in a form that cannot be replayed over REST, and v11 exports never contain a password at all. Pass dataSourcePassword in every other case.",
+  description: [
+    "Parse a TM1 .pro file and deploy the process in one call, from filePath (host path) or content.",
+    "Modes: 'create' (fail if exists), 'update' (fail if missing), 'upsert' (default).",
+    "The ODBC password is taken only from a .pro that tm1_export_process_to_pro wrote on v12; otherwise pass dataSourcePassword.",
+  ],
   annotations: IDEMPOTENT_WRITE,
   output: ImportProFileResultSchema,
   input: {
@@ -47,7 +50,7 @@ export const registerImportProFile = defineTool({
       .string()
       .optional()
       .describe(
-        "ODBC password to inject, in clear text; the target server encrypts it. Overrides whatever the file carries. This is the normal way to deploy an ODBC process: a .pro from TM1's own Datadir has its slot 565 ignored (that encoding cannot be replayed over REST), and a v11 export never carries a password. Ignored for non-ODBC datasources.",
+        "ODBC password to inject, in clear text; the server encrypts it, and it overrides the file. Needed for a .pro from TM1's Datadir or from v11. Ignored for non-ODBC datasources.",
       ),
   },
   handler: async (

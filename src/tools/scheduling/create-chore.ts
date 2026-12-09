@@ -59,9 +59,7 @@ export const registerCreateChore = defineTool({
       .optional()
       .default("MultipleCommit")
       .describe(
-        "SingleCommit: the chore commits once at the end. MultipleCommit: each step commits independently. " +
-          "Measured (12.5.9): the mode changes only how far a ProcessRollback reaches — under SingleCommit it discards everything the chore wrote up to that point, under MultipleCommit only the rolling-back step. " +
-          "Under NEITHER mode does a failing step stop the chore: later steps still run and still commit.",
+        "SingleCommit: one commit at the end; a ProcessRollback discards everything so far. MultipleCommit: each step commits; a rollback discards only that step. In neither mode does a failing step stop the chore.",
       ),
     frequency: z
       .object({

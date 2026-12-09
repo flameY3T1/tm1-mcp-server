@@ -9,9 +9,10 @@ const HARD_MAX_LINES = 20000;
 export const registerReadServerFile = defineTool({
   name: "tm1_read_server_file",
   description: [
-    "Read a text file from the TM1 server's file system as TI sees it — e.g. an export a TI process wrote with ASCIIOutput, to check its lines.",
-    "v11 only. Use this instead of tm1_get_file_content for files TI wrote or that were copied into the data directory: v11 Blobs only lists files uploaded via REST.",
-    "Lines come back verbatim (quotes and delimiters untouched); empty lines are skipped, so this is not a byte-for-byte comparison. Runs one unbound TI process that copies the lines into the logging directory; the copy is deleted after the read.",
+    "Read a text file from the TM1 server's file system as TI sees it, e.g. an export written with ASCIIOutput. v11 only.",
+    "Use it instead of tm1_get_file_content for files TI wrote or that were copied into the data directory: v11 Blobs lists only REST uploads.",
+    "Lines come back verbatim; empty lines are skipped.",
+    "Runs one unbound TI process that copies the file into the logging directory and deletes the copy afterwards.",
   ],
   // Not READ_ONLY: it executes TI and can open any file the TM1 service account
   // can, so it must stay out of the default readonly tool set.

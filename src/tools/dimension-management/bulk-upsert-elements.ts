@@ -29,11 +29,11 @@ const ElementSchema = z.object({
 export const registerBulkUpsertElements = defineTool({
   name: "tm1_bulk_upsert_elements",
   description: [
-    "Create or update multiple elements in a TM1 hierarchy in bulk, in list order (any order of leaves and consolidations): missing elements are created in one atomic request, then types, components and weights are applied.",
-    "Existing elements are updated; a type change is reported in typeChanges.",
-    "Checked before anything is written: a child that exists nowhere, a String child or a cycle, an element under a consolidation turning String, and a consolidation with children turning Numeric/String (that drops its children; allowed only with allowStructureLoss).",
-    "A type change discards the element's cell values. dryRun returns the plan, including which children each existing consolidation would lose, without writing.",
-    "For a Consolidated element, a non-empty components list REPLACES its full child set (existing children not listed are dropped); omit components to leave children unchanged.",
+    "Create or update multiple elements in a TM1 hierarchy, in list order: missing elements are created in one atomic request, then types, components and weights are applied.",
+    "A consolidation's non-empty components list REPLACES its full child set; omit components to keep the children.",
+    "A type change discards the element's cell values and is reported in typeChanges.",
+    "Refused before any write: unknown or String children, cycles, an element under a consolidation turning String, and a consolidation with children turning Numeric/String (allowed only with allowStructureLoss).",
+    "dryRun returns the plan, including the children each consolidation would lose.",
   ],
   annotations: IDEMPOTENT_DESTRUCTIVE,
   output: MutationResultSchema,

@@ -231,8 +231,11 @@ export function globalRanking(
 
 export const registerAnalyzeCallgraph = defineTool({
   name: "tm1_analyze_callgraph",
-  description:
-    "Build a process call graph (ExecuteProcess/RunProcess) for a TI process. direction='downstream' shows what `start` calls (with parameter env propagation: literal/passthrough/dynamic). direction='upstream' shows callers. Returns nested JSON tree. Omit `start` for a global ranking: every process ranked by outgoing (fan-out) or incoming (fan-in) call counts — answers 'which process triggers/is triggered by the most others' without a per-process traversal. ExecuteProcess/RunProcess calls whose target is a computed expression or process parameter (not statically resolvable) are surfaced per node via `unresolvedCalls` (full/compact) or `unresolvedCount` (summary) — flagged, not resolved.",
+  description: [
+    "Build a process call graph (ExecuteProcess/RunProcess) for a TI process.",
+    "direction='downstream' shows what `start` calls, with parameter propagation; 'upstream' shows callers. Omit `start` for a fan-out/fan-in ranking of all processes.",
+    "Calls whose target is computed or a parameter are listed per node in `unresolvedCalls` (`unresolvedCount` in summary mode), not resolved.",
+  ],
   annotations: READ_ONLY,
   output: CallgraphResultSchema,
   input: {
@@ -263,7 +266,7 @@ export const registerAnalyzeCallgraph = defineTool({
       .optional()
       .default("full")
       .describe(
-        "Output mode. 'full' returns nested tree with incomingEdge/env/effectiveParams (large for deep graphs). 'summary' returns flat per-process aggregates (occurrences, depthMin/Max, cycle/depthLimit flags) for triage. 'compact' returns the nested tree but only {process, cycle?, depthLimitReached?, children[]} — drops params, env, snippets, effectiveParams. Use compact for structural overviews where call shape matters but param values do not.",
+        "'full': nested tree with edges, env and effective params (large). 'summary': flat per-process aggregates for triage. 'compact': nested tree with process names and cycle/depth flags only.",
       ),
     maskSecrets: z
       .boolean()

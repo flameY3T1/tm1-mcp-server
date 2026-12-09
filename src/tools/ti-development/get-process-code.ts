@@ -35,8 +35,7 @@ export const registerGetProcessCode = defineTool({
       .optional()
       .default(true)
       .describe(
-        "Redact credential literals in the returned code. Masks the password arg of ODBCOpen() and quoted values " +
-          "assigned to credential-named identifiers (pPwd, sToken, …). Default: true. Set false only when explicitly auditing credentials.",
+        "Mask credential literals (ODBCOpen passwords, quoted values of credential-named variables) in the code. Default true; set false only to audit credentials.",
       ),
     includeSecurityAccess: z
       .boolean()

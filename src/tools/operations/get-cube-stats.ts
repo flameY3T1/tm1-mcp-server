@@ -20,10 +20,9 @@ import { defineTool } from "../define-tool.js";
 export const registerGetCubeStats = defineTool({
   name: "tm1_get_cube_stats",
   description: [
-    "Read }StatsByCube metrics for one or more cubes (memory, populated cells, fed cells, feeder efficiency).",
-    "Well-known metrics are mapped to typed fields; the full element-name → value map is also returned under `raw` so server-side renames don't break the tool.",
-    "Per-cube errors are reported as items[].error without failing the whole call.",
-    "The }Stats* control cubes are not always there: v12 has none at all, and v11 keeps them only while statistics collection is switched on. That case, and an account not allowed to read them, return `statsUnavailable` {reason: absent|denied} instead of a raw error.",
+    "Read }StatsByCube metrics for one or more cubes: memory, populated cells, fed cells, feeder efficiency, plus the full metric map under `raw`.",
+    "A per-cube error is reported in items[].error.",
+    "When the }Stats cubes are absent (v12, or v11 with statistics off) or not readable, `statsUnavailable` {reason: absent|denied} comes back instead of an error.",
   ],
   annotations: READ_ONLY,
   output: CubeStatsResultSchema,

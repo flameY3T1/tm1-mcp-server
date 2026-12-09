@@ -12,12 +12,14 @@ import { defineTool } from "../define-tool.js";
 
 export const registerExportProcessToPro = defineTool({
   name: "tm1_export_process_to_pro",
+  // Measured on 11.8: TM1 loads a .pro without BOM, '601' header and CRLF at
+  // startup and rewrites it, but decodes slot 565 with its own scheme, so a
+  // password written here turns into garbage TM1 then persists.
   description: [
-    "Reverse of tm1_import_pro_file: serialize a TM1 process back to a .pro file body.",
-    "Fetches code (Prolog/Metadata/Data/Epilog), parameters, variables (including the columns set to Ignore), and datasource in parallel.",
-    "Returns the .pro content inline by default; pass writeToFile to also persist to an absolute path on the MCP host.",
-    "A file written via writeToFile is round-trip safe with tm1_import_pro_file — useful for syncing live server state into a Git repo. The inline copy has credential literals masked by default and is for reading, not re-importing.",
-    "NOT a drop-in replacement for the .pro file in TM1's Datadir: the output omits TM1's BOM, its '601' version header and CRLF line endings. Measured on 11.8: TM1 does load such a file at startup and rewrites it in its own dialect, but it decodes slot 565 with its own scheme — a password written here becomes garbage that TM1 then persists, so the process looks configured and fails at runtime. Deploy via tm1_import_pro_file, not by copying into the Datadir.",
+    "Serialize a TM1 process to a .pro file body, the reverse of tm1_import_pro_file: code, parameters, variables (including ignored columns) and datasource.",
+    "Returns it inline by default with credential literals masked; the inline copy is for reading, not re-importing.",
+    "writeToFile also writes it to a host path; that file round-trips with tm1_import_pro_file.",
+    "Not a drop-in for TM1's Datadir: deploy with tm1_import_pro_file, never by copying the file there.",
   ],
   annotations: READ_ONLY,
   output: ExportProcessToProResultSchema,
@@ -34,19 +36,14 @@ export const registerExportProcessToPro = defineTool({
       .optional()
       .default(true)
       .describe(
-        "Redact credential literals in the code returned INLINE (password arg of ODBCOpen(), quoted values assigned to credential-named " +
-          "identifiers such as pPwd or sToken). Default: true. A file written via writeToFile always holds the code unmasked, so it " +
-          "re-imports intact — treat it as containing any password literal the code has.",
+        "Mask credential literals in the inline copy. Default true. A writeToFile file is never masked, so it re-imports intact and holds any password literal the code has.",
       ),
     includeDataSourcePassword: z
       .boolean()
       .optional()
       .default(false)
       .describe(
-        "Write the ODBC datasource password into the file (slot 565). Off by default, and v12 ONLY — on v11 it is refused, because the " +
-          "credential v11 hands out expires with the server run and would leave a file that looks complete and fails at connect time; clone " +
-          "with tm1_copy_process instead, or deploy with tm1_import_pro_file's dataSourcePassword. On v12 the value written is the PLAIN " +
-          "password. Requires writeToFile, so it never enters the inline response. Do not commit such a file.",
+        "Write the plain ODBC password into the file (slot 565). v12 only (the v11 credential expires with the server run); requires writeToFile. Do not commit the file.",
       ),
   },
   handler: async (

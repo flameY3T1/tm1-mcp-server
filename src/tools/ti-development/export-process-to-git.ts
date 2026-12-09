@@ -16,12 +16,14 @@ import { defineTool } from "../define-tool.js";
 
 export const registerExportProcessToGit = defineTool({
   name: "tm1_export_process_to_git",
+  // The .ti holds the code as TM1's native `Code` (#region <Tab>/#endregion,
+  // CRLF, empty tabs omitted). The password export is v12-only because the
+  // credential v11 hands out expires with the server run.
   description: [
-    "Serialize a TM1 process to the tm1-git two-file layout: a '{name}.json' — the server's own REST payload for the process without the code (Name, HasSecurityAccess, UIData, VariablesUIData, DataSource, Parameters, Variables; server key order, no renamed fields) — plus a '{name}.ti' (Prolog/Metadata/Data/Epilog as plain code).",
-    "The .ti holds the code in TM1's native `Code` representation (#region <Tab> / #endregion, CRLF, empty tabs omitted); the .json holds the structure. Code lives outside the JSON so Git diffs stay readable.",
-    "Returns both file bodies (json + ti) inline by default. Pass writeToDir to persist them to disk instead: the code is then written to files and omitted from the response to avoid duplicating it into the context window; only metadata (filenames, counts, writtenTo paths) comes back. Files written via writeToDir are round-trip safe with tm1_import_process_from_git; the inline .ti has credential literals masked by default and is for reading, not re-importing.",
-    "Security: the ODBC datasource password is stripped unless includeDataSourcePassword is set (which also requires writeToDir); credential literals in the TI code are masked in the inline response when maskSecrets is on, never in written files (those must re-import intact); credentialsOmitted=true flags when a password was stripped.",
-    "includeDataSourcePassword is v12-only: what v11 hands out expires with the server run, so exporting it would produce a file that looks complete and fails later.",
+    "Serialize a TM1 process to the tm1-git two-file layout: '{name}.json' (the server's REST payload without the code: Name, HasSecurityAccess, UIData, VariablesUIData, DataSource, Parameters, Variables) and '{name}.ti' (the code tabs in TM1's native #region format).",
+    "Returns both inline by default; the inline .ti has credential literals masked and is for reading, not re-importing.",
+    "writeToDir writes the files instead and returns only metadata; those files round-trip with tm1_import_process_from_git.",
+    "The ODBC password is stripped (credentialsOmitted=true) unless includeDataSourcePassword is set, which needs writeToDir and v12.",
   ],
   annotations: READ_ONLY,
   output: ExportProcessToGitResultSchema,
@@ -38,14 +40,14 @@ export const registerExportProcessToGit = defineTool({
       .optional()
       .default(true)
       .describe(
-        "Redact credential literals in the .ti code returned INLINE (password arg of ODBCOpen(), quoted values assigned to credential-named identifiers such as pPwd or sToken). Default: true. Files written via writeToDir always hold the code unmasked, so they re-import intact — treat them as containing any password literal the code has.",
+        "Mask credential literals in the inline .ti. Default true. Files from writeToDir are never masked, so they re-import intact and hold any password literal the code has.",
       ),
     includeDataSourcePassword: z
       .boolean()
       .optional()
       .default(false)
       .describe(
-        "Write the ODBC datasource password into the .json. Off by default, and v12 ONLY — on v11 it is refused, because the credential v11 hands out expires with the server run and would leave a .json that looks complete and fails at connect time; clone with tm1_copy_process instead, or deploy with tm1_import_process_from_git's dataSourcePassword. On v12 the value written is the PLAIN password, in a layout meant for version control — requires writeToDir, and do not commit the result.",
+        "Write the plain ODBC password into the .json. v12 only (the v11 credential expires with the server run); requires writeToDir. Do not commit the result.",
       ),
   },
   handler: async (

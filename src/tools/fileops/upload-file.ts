@@ -15,13 +15,10 @@ const HARD_MAX_BYTES = 32 * 1024 * 1024;
 export const registerUploadFile = defineTool({
   name: "tm1_upload_file",
   description: [
-    "Upload (create or update) a file in the TM1 server's blob/file storage.",
-    "Use to push CSV, TXT, or other data files that import processes will read.",
-    "Provide content as plain text OR base64 (set encoding='base64' for binary), or sourcePath to send a file from the MCP host byte-for-byte — the way to upload a spreadsheet without passing its bytes through the conversation.",
-    "Uses Files on v12 and Blobs on v11.",
-    "v11: subfolders not supported — use a flat file name. v12: nested paths OK if folders exist (tm1_create_folder).",
-    "container='applications' writes into the Applications tree instead, which nests on both versions. The parent folder must already exist there too, and v11 takes a document only inside a folder, not at the root. A document that already exists there is only replaced with overwrite=true.",
-    "The upload is read back and compared by SHA-256: verified=false means the read-back differed or failed, so the upload is unconfirmed.",
+    "Upload (create or update) a file in the TM1 server's file storage, e.g. a CSV an import process will read.",
+    "Pass content as text or base64 (encoding='base64' for binaries), or sourcePath to send a host file byte-for-byte without passing it through the conversation.",
+    "v11 files are flat; on v12 and in the applications container, parent folders must exist (tm1_create_folder), and v11 takes no document at the applications root. An existing document there is replaced only with overwrite=true.",
+    "The upload is read back and compared by SHA-256; verified=false means it is unconfirmed.",
     `Hard max size: ${HARD_MAX_BYTES} bytes (32 MB).`,
   ],
   annotations: IDEMPOTENT_WRITE,

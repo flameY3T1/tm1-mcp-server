@@ -30,14 +30,13 @@ const ChangeSchema = z.object({
 export const registerReplaceInWorkbook = defineTool({
   name: "tm1_replace_in_workbook",
   description: [
-    "Find and replace text in the cells of one Excel workbook (.xlsx/.xlsm) stored on the TM1 server — formulas and/or cell values — and save it as a new file or over the original.",
-    "`replacements` is a list of {find, replace} pairs applied in order to each cell, all in one write; a cell is reported once, with its original and final text.",
-    "dryRun (default true) only lists every cell it would change, before and after. Nothing is written until dryRun=false with confirm=<target file name>.",
-    "saveAs writes a new file next to the original and refuses an existing name. Without saveAs the original is replaced, after a backup copy (<name>.backup-<timestamp>.<ext>) unless backup=false.",
-    "Formulas are matched as Excel shows them, without the `_xll.` prefix stored for add-in functions; the prefix is put back on write for PAfE functions (TM1USER, DBRW, TM1PRIMARYDBNAME, …) and for add-in functions the cell already used.",
-    "Numbers are replaced only when `find` matches the whole number: their stored text (0.10000000000000001, date serials) is not what Excel shows.",
-    "Only the changed sheets are rewritten; macros, styles and everything else stay byte-identical. Excel recalculates on open. Defined names, data validation, charts and comments are not searched.",
-    "Use tm1_search_file_content first to see where the text occurs.",
+    "Find and replace text in the cells of one Excel workbook (.xlsx/.xlsm) on the TM1 server, in formulas and/or values.",
+    "`replacements` are applied in order, in one write. dryRun (default) lists each cell it would change, before and after.",
+    "saveAs writes a new file; without it the original is replaced after a backup copy.",
+    "Formulas match as Excel shows them; on write the `_xll.` prefix goes back on PAfE functions and on add-in functions the cell already used.",
+    "Numbers are replaced only when `find` matches the whole number.",
+    "Macros and untouched parts stay byte-identical; Excel recalculates on open. Defined names, data validation, charts and comments are not changed.",
+    "Find the cells first with tm1_search_file_content.",
   ],
   annotations: DESTRUCTIVE,
   output: {

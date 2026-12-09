@@ -47,8 +47,12 @@ function summarize(p: {
 
 export const registerGetAllProcessesCode = defineTool({
   name: "tm1_get_all_processes_code",
-  description:
-    "Bulk-load source code (Prolog/Metadata/Data/Epilog) of every TI process in one call, plus each process's HasSecurityAccess elevation flag (hasSecurityAccess) for audit. Control objects (names starting with '}') excluded by default. Credential literals in the code are masked by default (maskSecrets). Full-code responses are capped at 50 processes by default (ordered by name; truncated=true when capped — raise limit or pass limit=0 for all). Set summary=true to drop the tab bodies and get per-process line metrics instead; summary mode surveys ALL processes by default. For keyword surveys prefer tm1_search_code — it avoids dumping every process body into context.",
+  description: [
+    "Bulk-load the code tabs of every TI process in one call, with each process's hasSecurityAccess flag.",
+    "Control objects ('}') are excluded and credential literals masked by default.",
+    "Full code is capped at 50 processes (truncated=true; raise limit, or 0 for all). summary=true returns line metrics for all processes instead.",
+    "For keyword searches prefer tm1_search_code.",
+  ],
   annotations: READ_ONLY,
   output: {
     count: z
@@ -91,8 +95,7 @@ export const registerGetAllProcessesCode = defineTool({
       .optional()
       .default(true)
       .describe(
-        "Redact credential literals in every returned tab (ODBCOpen passwords, quoted values assigned to credential-named identifiers, conn-string PWD/UID pairs). " +
-          "Default: true. Set false only when explicitly auditing credentials.",
+        "Mask credential literals (ODBCOpen passwords, quoted values of credential-named variables) in every tab, plus PWD/UID pairs. Default true; set false only to audit credentials.",
       ),
     summary: z
       .boolean()

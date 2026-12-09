@@ -11,11 +11,10 @@ import { defineTool } from "../define-tool.js";
 export const registerSetCubeRules = defineTool({
   name: "tm1_set_cube_rules",
   description: [
-    "Create or replace the rules for a TM1 cube.",
-    "SKIPCHECK; belongs at the top and FEEDERS; before all feeder definitions — SKIPCHECK is what makes feeders take effect, so rules with feeders need it.",
-    "Replaces existing rules completely — always provide the full rules text.",
-    "The text is syntax-checked with tm1.CheckRules before it is written: TM1 itself stores broken rules without an error, and they then silently compute nothing. Any error aborts the call with VALIDATION_ERROR and the errors with their line numbers; nothing is written. preflight:false skips the check.",
-    "After: tm1_get_cube_rules to read back, tm1_invalidate_callgraph_cache is called automatically (rule changes shift DB() / feeder edges).",
+    "Create or replace a cube's rules; always pass the full rules text.",
+    "SKIPCHECK; belongs at the top and FEEDERS; before the feeder statements.",
+    "The text is checked with tm1.CheckRules first, because TM1 stores broken rules silently: any error aborts with VALIDATION_ERROR and line numbers, and nothing is written (preflight:false skips the check).",
+    "The callgraph cache is invalidated automatically. Read back with tm1_get_cube_rules.",
   ],
   annotations: IDEMPOTENT_DESTRUCTIVE,
   output: MutationResultSchema,

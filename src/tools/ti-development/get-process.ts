@@ -11,14 +11,11 @@ const HEAVY_RATIO = 0.4;
 
 export const registerGetProcess = defineTool({
   name: "tm1_get_process",
-  description:
-    "Native full read of a TI process — the read-twin of tm1_upsert_process. Returns the four code " +
-    "tabs, parameters, variables (plus any datasource columns set to Ignore, which carry no variable) " +
-    "and the HasSecurityAccess elevation flag in one call, " +
-    "using the same field names as upsert_process — the datasource shape is shared, so what this read " +
-    "returns can be fed straight back into upsert_process. Every part is behind an " +
-    "include-flag (all default true); set a flag false to skip that part's REST call. For git " +
-    "persistence use tm1_export_process_to_git instead.",
+  description: [
+    "Native full read of a TI process, the read-twin of tm1_upsert_process: code tabs, parameters, variables (plus ignored datasource columns), datasource and the HasSecurityAccess flag.",
+    "Field names match upsert_process, so the result can be fed back. Each part has an include flag (default true).",
+    "For Git, use tm1_export_process_to_git.",
+  ],
   annotations: READ_ONLY,
   output: GetProcessResultSchema,
   input: {
@@ -53,10 +50,7 @@ export const registerGetProcess = defineTool({
       .optional()
       .default(true)
       .describe(
-        "Redact credential literals in the code tabs (ODBCOpen passwords, credential-named vars) and credential pairs " +
-          "(PWD=, UID=) in the datasource's ODBC connection string. Default true; " +
-          "set false only when explicitly auditing credentials. Note: the datasource password field is always " +
-          "redacted at the service layer, so that field never reveals a real secret either way.",
+        "Mask credential literals (ODBCOpen passwords, quoted values of credential-named variables) in the code tabs, plus PWD/UID pairs in the ODBC connection string; the datasource password field is always redacted. Default true; set false only to audit credentials.",
       ),
     stripComments: z
       .boolean()

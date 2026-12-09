@@ -11,9 +11,10 @@ import { defineTool } from "../define-tool.js";
 export const registerImportProcessFromGit = defineTool({
   name: "tm1_import_process_from_git",
   description: [
-    "Deploy a TM1 process from the tm1-git two-file layout ('{name}.json' + '{name}.ti'). Provide the pair inline (jsonContent + tiContent) or as host paths (jsonPath + tiPath). The .json is the server's REST payload (as tm1_export_process_to_git and the VS Code extension write it); files in the older lowercase layout are read too.",
-    "Reverse of tm1_export_process_to_git. Modes: 'create' (fail if exists), 'update' (fail if missing), 'upsert' (default).",
-    "If the source datasource is ODBC, pass dataSourcePassword to re-inject the credential that export strips.",
+    "Deploy a TM1 process from the tm1-git two-file layout ('{name}.json' + '{name}.ti'), the reverse of tm1_export_process_to_git.",
+    "Pass the pair inline (jsonContent + tiContent) or as host paths (jsonPath + tiPath); the older lowercase layout is read too.",
+    "Modes: 'create' (fail if exists), 'update' (fail if missing), 'upsert' (default).",
+    "For an ODBC datasource pass dataSourcePassword: export strips it.",
   ],
   annotations: IDEMPOTENT_WRITE,
   output: ImportProcessFromGitResultSchema,
@@ -51,7 +52,7 @@ export const registerImportProcessFromGit = defineTool({
       .string()
       .optional()
       .describe(
-        "ODBC password to re-inject, in clear text; the target server encrypts it. Overrides whatever the .json carries. Export omits the password unless includeDataSourcePassword was set, which is possible on v12 only — so on v11 this is the only way to deploy a working ODBC process. Ignored for non-ODBC datasources.",
+        "ODBC password to re-inject, in clear text; the server encrypts it, and it overrides the .json. Needed unless the export used includeDataSourcePassword (v12 only). Ignored for non-ODBC datasources.",
       ),
     preflight: z
       .boolean()

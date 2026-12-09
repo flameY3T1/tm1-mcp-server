@@ -64,24 +64,24 @@ datasource (562-589).
 - `tm1_check_v12_readiness` — Static gap-analysis against the TM1 / Planning Analytics v12 (Cloud Native) deprecation list
 - `tm1_find_orphan_dimensions` — Identify dimensions not referenced by any cube — a model-hygiene check
 - `tm1_invalidate_callgraph_cache` — Drop the in-memory ReferenceIndex cache used by tm1_analyze_callgraph / tm1_analyze_object_usage / tm1_analyze_chore_graph
-- `tm1_trace_data_flow` — Trace data flow into and out of a cube in one call, instead of analyze_object_usage + N× get_process_code
+- `tm1_trace_data_flow` — Trace data flow into and out of a cube in one call
 
 ### celldata (10)
 
-- `tm1_check_feeders` — Check the feeders of a cell: verifies feeder coverage for the cells underlying this cell and returns the problematic ones with a fed flag — fed=false marks a…
+- `tm1_check_feeders` — Check the feeders of a cell: returns the underlying cells with feeder problems, fed=false marking a broken or missing feeder (the classic cause of empty…
 - `tm1_check_writable_coords` — Pre-flight check before CellPutN/CellPutS
 - `tm1_execute_mdx` — Execute an MDX query against the TM1 server and return structured cell data with axes (page-envelope shape consistent with list_*)
 - `tm1_get_cell_value` — Get a single cell value from a TM1 cube by specifying element coordinates
 - `tm1_get_view` — Execute a named cube view and return structured cell data with axes (page-envelope shape consistent with tm1_execute_mdx)
 - `tm1_get_view_definition` — Return the structural definition of a cube view (MDX expression OR NativeView axes) WITHOUT executing it
 - `tm1_sample_cells` — Return up to maxCells populated cells from a cube without guessing coordinates — builds a NON EMPTY CROSSJOIN MDX over the cube's dimensions and HEAD-limits it
-- `tm1_trace_cell_calculation` — Trace how a cell value is calculated: recursive component tree with per-component type (Consolidation/Rule/Simple), status (Null/Data/Error), value, and the…
-- `tm1_trace_feeders` — Trace the feeders of a cell: returns the cells this cell feeds plus the feeder statements involved — answers 'which feeder statement fires from this cell, and…
-- `tm1_write_cells` — Write one or more cell values directly to a TM1 cube via REST
+- `tm1_trace_cell_calculation` — Trace how a cell value is calculated: recursive component tree with type (Consolidation/Rule/Simple), status, value and the rule statements involved — answers…
+- `tm1_trace_feeders` — Trace the feeders of a cell: the cells it feeds and the feeder statements involved
+- `tm1_write_cells` — Write one or more cell values to a TM1 cube via REST
 
 ### dimension-management (12)
 
-- `tm1_bulk_upsert_elements` — Create or update multiple elements in a TM1 hierarchy in bulk, in list order (any order of leaves and consolidations): missing elements are created in one…
+- `tm1_bulk_upsert_elements` — Create or update multiple elements in a TM1 hierarchy, in list order: missing elements are created in one atomic request, then types, components and weights…
 - `tm1_create_dimension` — Create a new TM1 dimension with a default hierarchy of the same name
 - `tm1_create_element` — Create a new element in a TM1 dimension hierarchy
 - `tm1_create_element_attribute` — Create an element attribute definition (schema) on a TM1 dimension
@@ -96,15 +96,15 @@ datasource (562-589).
 
 ### fileops (9)
 
-- `tm1_create_folder` — Create a folder in the TM1 server's file storage
+- `tm1_create_folder` — Create a folder in the TM1 server's file storage, one level per call; the parent must exist
 - `tm1_delete_file` — Delete a file from the TM1 server's blob/file storage
-- `tm1_get_file_content` — Read the content of a file from the TM1 server's data directory
+- `tm1_get_file_content` — Read a file from the TM1 server's file storage, e.g. a CSV before building an import process
 - `tm1_list_files` — List files in the TM1 server's data directory (blob/file storage)
-- `tm1_read_server_file` — Read a text file from the TM1 server's file system as TI sees it — e.g. an export a TI process wrote with ASCIIOutput, to check its lines
-- `tm1_replace_in_workbook` — Find and replace text in the cells of one Excel workbook (.xlsx/.xlsm) stored on the TM1 server — formulas and/or cell values — and save it as a new file or…
-- `tm1_search_file_content` — Search inside the Excel workbooks (.xlsx/.xlsm) stored on the TM1 server — cell formulas and cell values — and return only the matching cells
+- `tm1_read_server_file` — Read a text file from the TM1 server's file system as TI sees it, e.g. an export written with ASCIIOutput
+- `tm1_replace_in_workbook` — Find and replace text in the cells of one Excel workbook (.xlsx/.xlsm) on the TM1 server, in formulas and/or values
+- `tm1_search_file_content` — Search the cell formulas and values of the Excel workbooks (.xlsx/.xlsm) on the TM1 server and return only the matching cells
 - `tm1_search_files` — Search file names in the TM1 server's blob/file storage by prefix and/or substring
-- `tm1_upload_file` — Upload (create or update) a file in the TM1 server's blob/file storage
+- `tm1_upload_file` — Upload (create or update) a file in the TM1 server's file storage, e.g. a CSV an import process will read
 
 ### metadata (10)
 
@@ -116,19 +116,19 @@ datasource (562-589).
 - `tm1_list_dimensions` — List dimensions (with their hierarchy names) in the TM1 server
 - `tm1_list_processes` — List TurboIntegrator processes (with parameters) in the TM1 server
 - `tm1_list_processes_grouped` — Group TI processes by name prefix to give a structural overview without listing every process
-- `tm1_resolve_default_members` — Resolve N hierarchies' effective default members in parallel from one tool call; pass items:[{dimensionName}] with a single entry for a one-off lookup
-- `tm1_search_elements` — Find elements by a business term instead of guessing names: case-insensitive substring match on names and Alias values
+- `tm1_resolve_default_members` — Resolve the effective default member of one or more hierarchies in one call (items:[{dimensionName}])
+- `tm1_search_elements` — Find elements by a business term instead of guessing names: case-insensitive substring match on names and Alias values, plus the String attributes listed in…
 
 ### model-building (9)
 
 - `tm1_check_cube_rule` — Validate the syntax of a TM1 cube rule WITHOUT applying it
-- `tm1_clear_cube` — Wipe every cell in a cube
+- `tm1_clear_cube` — Wipe every cell in a cube; there is no partial clear
 - `tm1_create_cube` — Create a new TM1 cube with the specified dimensions
 - `tm1_delete_cube` — Delete a TM1 cube and all its data
 - `tm1_get_all_cube_rules` — Bulk-load rules text for every cube in one call
 - `tm1_get_cube_rules` — Get the current rules text for a TM1 cube
 - `tm1_search_rules` — Regex search across cube rules text
-- `tm1_set_cube_rules` — Create or replace the rules for a TM1 cube
+- `tm1_set_cube_rules` — Create or replace a cube's rules; always pass the full rules text
 - `tm1_unload_cube` — Unload a cube from memory
 
 ### operations (15)
@@ -137,12 +137,12 @@ datasource (562-589).
 - `tm1_cancel_thread` — Cancel a running TM1 server thread by its ID
 - `tm1_diagnose_process_error` — One-call error diagnosis for a failed TI process: lists matching error logs, fetches their content, and optionally includes cascade-related sibling logs (same…
 - `tm1_get_audit_log` — Fetch recent TM1 audit log entries (metadata/security changes: who changed what, when), newest first
-- `tm1_get_cube_stats` — Read }StatsByCube metrics for one or more cubes (memory, populated cells, fed cells, feeder efficiency)
+- `tm1_get_cube_stats` — Read }StatsByCube metrics for one or more cubes: memory, populated cells, fed cells, feeder efficiency, plus the full metric map under `raw`
 - `tm1_get_error_log_content` — Fetch the raw text of one TI error log file produced by a failed process run
 - `tm1_get_message_log` — Fetch recent TM1 server message log entries, newest first
 - `tm1_get_server_info` — Return TM1 server identity + curated configuration (TI, Rules, MTQ, JobQueuing, Memory, Logging, HTTP, Security) from /Configuration + /ActiveConfiguration
 - `tm1_get_server_state` — Health-check style snapshot of the TM1 server in one call
-- `tm1_get_transaction_log` — Fetch recent TM1 transaction log entries (cell writes), newest first
+- `tm1_get_transaction_log` — Fetch recent TM1 transaction log entries (cell writes), newest first, filtered by cube, user and since/until
 - `tm1_list_error_logs` — List TI process error log files on the TM1 server, newest first
 - `tm1_list_jobs` — List active jobs (Activity) on a TM1 v12 database — the running tasks that replaced v11 threads
 - `tm1_list_sessions` — List active sessions on the TM1 server with their associated user and threads
@@ -194,16 +194,16 @@ datasource (562-589).
 - `tm1_diff_process_with_file` — Compare an installed TI process on the server against a local .pro file
 - `tm1_diff_processes` — Compare two installed TI processes tab-by-tab (Prolog/Metadata/Data/Epilog)
 - `tm1_execute_process` — Execute a TurboIntegrator process on the TM1 server with optional parameters
-- `tm1_export_process_to_git` — Serialize a TM1 process to the tm1-git two-file layout: a '{name}.json' — the server's own REST payload for the process without the code (Name…
-- `tm1_export_process_to_pro` — Reverse of tm1_import_pro_file: serialize a TM1 process back to a .pro file body
-- `tm1_get_all_processes_code` — Bulk-load source code (Prolog/Metadata/Data/Epilog) of every TI process in one call, plus each process's HasSecurityAccess elevation flag (hasSecurityAccess)…
-- `tm1_get_process` — Native full read of a TI process — the read-twin of tm1_upsert_process
+- `tm1_export_process_to_git` — Serialize a TM1 process to the tm1-git two-file layout: '{name}.json' (the server's REST payload without the code: Name, HasSecurityAccess, UIData…
+- `tm1_export_process_to_pro` — Serialize a TM1 process to a .pro file body, the reverse of tm1_import_pro_file: code, parameters, variables (including ignored columns) and datasource
+- `tm1_get_all_processes_code` — Bulk-load the code tabs of every TI process in one call, with each process's hasSecurityAccess flag
+- `tm1_get_process` — Native full read of a TI process, the read-twin of tm1_upsert_process: code tabs, parameters, variables (plus ignored datasource columns), datasource and the…
 - `tm1_get_process_code` — Get the source code of all four tabs (Prolog, Metadata, Data, Epilog) of a TI process
 - `tm1_get_process_datasource` — Get the data source configuration of a TurboIntegrator process
 - `tm1_get_process_parameters` — Get the parameters of a TurboIntegrator process including names, types and defaults
 - `tm1_get_process_variables` — Get the variables (column-name mapping for ASCII/ODBC sources) of a TurboIntegrator process
-- `tm1_import_pro_file` — Parse a TM1 .pro file (Tabs / Parameters / Variables / DataSource) and deploy the process in one call
-- `tm1_import_process_from_git` — Deploy a TM1 process from the tm1-git two-file layout ('{name}.json' + '{name}.ti')
+- `tm1_import_pro_file` — Parse a TM1 .pro file and deploy the process in one call, from filePath (host path) or content
+- `tm1_import_process_from_git` — Deploy a TM1 process from the tm1-git two-file layout ('{name}.json' + '{name}.ti'), the reverse of tm1_export_process_to_git
 - `tm1_install_pro_bundle` — Install all .pro files from a directory in one call
 - `tm1_search_code` — Regex search across all TI process code (Prolog/Metadata/Data/Epilog)
 - `tm1_upsert_process` — Atomic-style create-or-update for a TI process

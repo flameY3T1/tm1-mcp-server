@@ -14,12 +14,10 @@ const HARD_MAX_BYTES = 4 * 1024 * 1024;
 export const registerGetFileContent = defineTool({
   name: "tm1_get_file_content",
   description: [
-    "Read the content of a file from the TM1 server's data directory.",
-    "Use to inspect CSV, TXT, or other text files before building import processes.",
-    "Uses Files on v12 and Blobs on v11. Set container='applications' to read a document out of the Applications tree; a folder or a view reference there carries no content and is refused by name.",
-    "encoding='base64' returns the bytes untouched — use it for spreadsheets and other binaries, which a text read would corrupt.",
-    "Response is truncated to maxBytes (default 256 KB) to keep MCP messages small.",
-    "writeToFile saves the whole file to the MCP host instead and returns only its path, size and SHA-256 — the way to fetch a spreadsheet without passing its bytes through the conversation.",
+    "Read a file from the TM1 server's file storage, e.g. a CSV before building an import process.",
+    "encoding='base64' returns the bytes untouched; use it for spreadsheets and other binaries. Content is truncated to maxBytes.",
+    "writeToFile saves the whole file on the MCP host and returns only path, size and SHA-256.",
+    "In the applications container, folders and view references have no content and are refused.",
   ],
   annotations: READ_ONLY,
   output: FileContentResultSchema,

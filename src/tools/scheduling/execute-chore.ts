@@ -7,12 +7,13 @@ import { isOutcomeUnknown, unknownOutcomeHint } from "../error-format.js";
 
 export const registerExecuteChore = defineTool({
   name: "tm1_execute_chore",
+  // Measured: a step that aborts commits inside a chore, unlike the same
+  // process run on its own (ChoreExecuteStatusCode ProcessRollbackCalled).
   description: [
-    "Execute a TM1 chore immediately, bypassing its schedule. Runs synchronously — the call returns when the chore is done, so raise timeoutMs for long chains.",
-    "Non-idempotent: runs every chained process. Before: tm1_analyze_chore_graph to preview the call chain.",
-    "Chores do NOT stop at a failing step (measured): later steps still run and still commit. Read `outcome`, not `success` alone — `completed_with_errors` means a step failed AND the chore's writes were committed, so re-running duplicates them. A step that aborts commits inside a chore, unlike the same process run on its own.",
-    "`rolled_back` (ChoreExecuteStatusCode ProcessRollbackCalled) discards the whole chore so far under ExecutionMode SingleCommit, only the rolling-back step under MultipleCommit.",
-    "`statusUnavailable: true` means the server cannot report chore status (v11, and v12 before 12.5.0): the chore ran, the outcome is unknown.",
+    "Execute a TM1 chore immediately, bypassing its schedule. Synchronous: raise timeoutMs for long chains. Runs every chained process; preview with tm1_analyze_chore_graph.",
+    "A failing step does not stop the chore, and the writes commit. Read `outcome`, not `success`: completed_with_errors means committed, so a re-run duplicates them.",
+    "rolled_back discards the whole chore under SingleCommit, only that step under MultipleCommit.",
+    "statusUnavailable=true (v11, v12 before 12.5.0): the chore ran, the outcome is unknown.",
     "On failure: tm1_diagnose_process_error for the failing step.",
   ],
   annotations: DESTRUCTIVE,
