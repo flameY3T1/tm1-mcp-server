@@ -19,7 +19,7 @@
 //   - DELETE on a folder removes what it contains.
 //
 // See docs/ARCHITECTURE.md for the layering.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { TM1HttpClient } from "../http.js";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
 import { escapeOdataLiteral, odataKey } from "./odata-page.js";
@@ -45,6 +45,9 @@ function filesUrl(root: "Files" | "Blobs", segments: string[]): string {
     segments.map((s) => `/Contents('${odataKey(s)}')`).join("")
   );
 }
+
+const sha256Of = (b: Uint8Array) =>
+  createHash("sha256").update(b).digest("hex");
 
 /** Which storage tree a file operation addresses. */
 export type FileContainer = "files" | "applications";
@@ -185,37 +188,80 @@ export class FileService {
   }
 
   /**
-   * Paths of every document under `path`, folders walked recursively. A
-   * ViewReference carries no bytes and is left out. v11 `Blobs` has no
+   * Every document under `path`, folders walked recursively, each with a
+   * reader for its bytes. The reader reuses the URL found by the walk, so a
+   * read costs one request instead of one listing per folder level. In the
+   * Applications tree only DocumentReferences carry bytes; view, cube and
+   * other references are left out. v11 `Blobs` has no
    * folders, so there the plain listing is the whole answer.
    */
   async listDocuments(
     path?: string,
     container: FileContainer = "files",
-  ): Promise<string[]> {
+  ): Promise<Array<{ path: string; read: () => Promise<Buffer> }>> {
     const segments = path ? splitPath(path) : [];
     if (container === "files" && this.root === "Blobs") {
-      return (await this.list(path)).map((n) => [...segments, n].join("/"));
+      return (await this.list(path)).map((n) => {
+        const parts = [...segments, n];
+        const url = `${filesUrl("Blobs", parts)}/Content`;
+        return {
+          path: parts.join("/"),
+          read: () => this.http.requestRawBytes("GET", url),
+        };
+      });
     }
     const start =
       container === "applications"
         ? (await this.appsResolve(segments)).url
         : filesUrl("Files", segments);
-    const out: string[] = [];
+    const out: Array<{ path: string; read: () => Promise<Buffer> }> = [];
     const walk = async (url: string, prefix: string[]): Promise<void> => {
       for (const e of await this.childrenOf(url)) {
+        const entryUrl = `${url}/Contents('${odataKey(e.id)}')`;
         if (e.kind === "Folder") {
-          await walk(`${url}/Contents('${odataKey(e.id)}')`, [
-            ...prefix,
-            e.name,
-          ]);
-        } else if (e.kind !== "ViewReference") {
-          out.push([...prefix, e.name].join("/"));
+          await walk(entryUrl, [...prefix, e.name]);
+        } else if (container === "files") {
+          out.push({
+            path: [...prefix, e.name].join("/"),
+            read: () => this.http.requestRawBytes("GET", `${entryUrl}/Content`),
+          });
+        } else if (e.kind === "DocumentReference") {
+          // View, cube, process and link references carry no bytes.
+          const content = this.appsContentUrl(entryUrl, e);
+          out.push({
+            path: [...prefix, e.name].join("/"),
+            read: () => this.http.requestRawBytes("GET", content),
+          });
         }
       }
     };
     await walk(start, segments);
     return out;
+  }
+
+  /**
+   * Upload, then read the file back and compare SHA-256. The write is two
+   * requests on every route and answers with no body, so only a read tells
+   * whether the server holds these bytes. A failed read leaves the upload
+   * standing and reports it as unverified.
+   */
+  async uploadVerified(
+    fileName: string,
+    content: Uint8Array,
+    container: FileContainer = "files",
+    overwrite = true,
+  ): Promise<{
+    created: boolean;
+    root: "Files" | "Blobs" | "Applications";
+    sha256: string;
+    verified: boolean;
+  }> {
+    const result = await this.upload(fileName, content, container, overwrite);
+    const sha256 = sha256Of(content);
+    const verified = await this.getContentBytes(fileName, container)
+      .then((back) => sha256Of(back) === sha256)
+      .catch(() => false);
+    return { ...result, sha256, verified };
   }
 
   /**

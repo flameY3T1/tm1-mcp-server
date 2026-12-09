@@ -4,6 +4,7 @@ import { replaceInXlsx } from "../../src/lib/xlsx-edit.js";
 import { entryBytes, listZip, readXlsx } from "../../src/lib/xlsx-scan.js";
 import { registerReplaceInWorkbook } from "../../src/tools/fileops/replace-in-workbook.js";
 import type { TM1Client } from "../../src/tm1-client.js";
+import { FileService } from "../../src/tm1-client/services/file-service.js";
 import { zip } from "../helpers/xlsx.js";
 
 const VBA = "binary-ish \u0001\u0002 macro project";
@@ -11,14 +12,15 @@ const BOOK = zip({
   "xl/vbaProject.bin": VBA,
   "xl/workbook.xml": `<workbook><sheets><sheet name="Main" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="191029"/></workbook>`,
   "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
-  "xl/sharedStrings.xml": `<sst><si><t>Brindle</t></si><si><r><t>Brin</t></r><r><t>dle</t></r></si><si><t>keep</t></si></sst>`,
+  "xl/sharedStrings.xml": `<sst><si><t>Brindle</t></si><si><r><t>Brin</t></r><r><t>dle</t></r></si><si><t>keep</t></si><si><t>Brindle orphan</t></si></sst>`,
   "xl/styles.xml": `<styleSheet/>`,
   "xl/worksheets/sheet1.xml": `<worksheet><cols><col min="1"/></cols><sheetData>
     <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c><c r="D1" t="s"><v>2</v></c></row>
     <row r="2"><c r="A2"><f>_xll.DBRW("Velt:zzPrefs",_xll.TM1USER("Velt"),"Pick")&amp;$B$1</f><v>x</v></c>
       <c r="B2"><f t="shared" ref="B2:B3" si="0">_xll.TM1USER("Velt")</f><v>u</v></c></row>
     <row r="3"><c r="B3"><f t="shared" si="0"/><v>u</v></c><c r="C3"><v>1000</v></c><c r="D3"><v>10000</v></c>
-      <c r="E3" t="inlineStr"><is><t>Brindle old</t></is></c></row>
+      <c r="E3" t="inlineStr"><is><t>Brindle old</t></is></c><c r="F3" t="str"><v>Brindle str</v></c>
+      <c r="G3"><f>_xll.ACMEFX($B$1)+0.1</f><v>0.10000000000000001</v></c><c r="H3"><v>0.10000000000000001</v></c></row>
   </sheetData></worksheet>`,
 });
 
@@ -31,6 +33,11 @@ const raw = (buf: Buffer, name: string) => {
   const e = listZip(buf).entries.find((x) => x.name === name)!;
   return buf.subarray(e.local, e.dataStart + e.compSize);
 };
+const part = (buf: Buffer, name: string) =>
+  entryBytes(
+    buf,
+    listZip(buf).entries.find((e) => e.name === name)!,
+  )!.toString();
 
 describe("replaceInXlsx", () => {
   it("edits formulas, shared, inline and numeric values and nothing else", () => {
@@ -43,8 +50,10 @@ describe("replaceInXlsx", () => {
       "A1:value:Quillon",
       "B1:value:Quillon",
       "C1:value:Quillon",
-      'A2:formula:_xll.DBRW("Velt:zzPrefs",_xll.TM1USER("Velt"),"Pick")&$C$1',
+      'A2:formula:DBRW("Velt:zzPrefs",TM1USER("Velt"),"Pick")&$C$1',
       "E3:value:Quillon old",
+      "F3:value:Quillon str",
+      "G3:formula:ACMEFX($C$1)+0.1",
     ]);
     expect(changes.find((c) => c.cell === "C1")?.note).toMatch(/rich-text/);
     const wb = readXlsx(bytes);
@@ -53,20 +62,26 @@ describe("replaceInXlsx", () => {
     expect(v("D1")?.value).toBe("keep");
     expect(v("E3")?.value).toBe("Quillon old");
     expect(v("A2")?.formula).toContain("&$C$1");
+    // The stored text keeps every add-in prefix, PAfE or not.
+    const sheet = part(bytes, "xl/worksheets/sheet1.xml");
+    expect(sheet).toContain(
+      '<f>_xll.DBRW("Velt:zzPrefs",_xll.TM1USER("Velt"),"Pick")&amp;$C$1</f>',
+    );
+    expect(sheet).toContain("<f>_xll.ACMEFX($C$1)+0.1</f>");
+    // A shared string no cell uses is not touched.
+    expect(part(bytes, "xl/sharedStrings.xml")).toContain(
+      "<t>Brindle orphan</t>",
+    );
     for (const name of UNTOUCHED)
       expect(raw(bytes, name)).toEqual(raw(BOOK, name));
-    const wbXml = entryBytes(
-      bytes,
-      listZip(bytes).entries.find((e) => e.name === "xl/workbook.xml")!,
-    )!;
-    expect(wbXml.toString()).toContain(
+    expect(part(bytes, "xl/workbook.xml")).toContain(
       '<calcPr fullCalcOnLoad="1" calcId="191029"/>',
     );
   });
 
   it("turns a number replaced by text into an inline string, and keeps numbers numeric", () => {
     const { bytes } = replaceInXlsx(BOOK, (t, kind) =>
-      kind === "value" && t === "1000" ? "Q1000" : t,
+      kind === "number" && t === "1000" ? "Q1000" : t,
     );
     const wb = readXlsx(bytes);
     expect(wb.cells.find((c) => c.ref === "C3")?.value).toBe("Q1000");
@@ -74,12 +89,9 @@ describe("replaceInXlsx", () => {
     const { bytes: n } = replaceInXlsx(BOOK, (t) =>
       t === "1000" ? "2000" : t,
     );
-    expect(
-      entryBytes(
-        n,
-        listZip(n).entries.find((e) => e.name === "xl/worksheets/sheet1.xml")!,
-      )!.toString(),
-    ).toContain('<c r="C3"><v>2000</v></c>');
+    expect(part(n, "xl/worksheets/sheet1.xml")).toContain(
+      '<c r="C3"><v>2000</v></c>',
+    );
   });
 
   it("returns the input untouched when nothing matches", () => {
@@ -107,6 +119,8 @@ function tool(existing: string[] = []) {
       store.set(n, Buffer.from(b));
       return { created: true, root: "Applications" };
     }),
+    uploadVerified: (...a: Parameters<FileService["uploadVerified"]>) =>
+      FileService.prototype.uploadVerified.apply(files as never, a),
   };
   let h: Handler | undefined;
   let p: z.ZodObject<ZodRawShape> | undefined;
@@ -142,12 +156,12 @@ describe("tm1_replace_in_workbook", () => {
     scope: "formulas",
   };
 
-  it("dry-runs by default and adds the _xll. prefix on both sides", async () => {
+  it("dry-runs by default and shows formulas as Excel does", async () => {
     const { call, files } = tool();
     const out = await call(swap);
     expect(out).toMatchObject({ dryRun: true, written: false, changeCount: 2 });
     expect(out.changes[0].after).toBe(
-      '_xll.DBRW("Velt:zzPrefs",_xll.TM1USER(_xll.TM1PRIMARYDBNAME()),"Pick")&$B$1',
+      'DBRW("Velt:zzPrefs",TM1USER(TM1PRIMARYDBNAME()),"Pick")&$B$1',
     );
     expect(files.upload).not.toHaveBeenCalled();
   });
@@ -169,9 +183,10 @@ describe("tm1_replace_in_workbook", () => {
     expect(out).toMatchObject({ written: true, verified: true, backup: null });
     expect(store.get("Rep/Book.xlsm")).toBe(BOOK);
     expect(
-      readXlsx(store.get("Rep/New.xlsm")!).cells.find((c) => c.ref === "B2")
-        ?.formula,
-    ).toBe("_xll.TM1USER(_xll.TM1PRIMARYDBNAME())");
+      part(store.get("Rep/New.xlsm")!, "xl/worksheets/sheet1.xml"),
+    ).toContain(
+      '<f t="shared" ref="B2:B3" si="0">_xll.TM1USER(_xll.TM1PRIMARYDBNAME())</f>',
+    );
     await expect(
       call({
         ...swap,
@@ -192,6 +207,12 @@ describe("tm1_replace_in_workbook", () => {
     expect(out.backup).toMatch(/^Rep\/Book\.backup-\d{8}T\d{6}\.xlsm$/);
     expect(store.get(out.backup)).toEqual(BOOK);
     expect(store.get("Rep/Book.xlsm")).not.toEqual(BOOK);
+    // A second run in the same second must not overwrite that backup.
+    store.set("Rep/Book.xlsm", BOOK);
+    await expect(
+      call({ ...swap, dryRun: false, confirm: "Rep/Book.xlsm" }),
+    ).rejects.toThrow(/already exists/);
+    expect(store.get(out.backup)).toEqual(BOOK);
   });
 
   it("wholeCell keeps 1000 from hitting 10000", async () => {
@@ -202,6 +223,30 @@ describe("tm1_replace_in_workbook", () => {
       wholeCell: true,
     });
     expect(out.changes.map((c: { cell: string }) => c.cell)).toEqual(["C3"]);
+  });
+
+  it("replaces a number only as a whole, never digits inside it", async () => {
+    const { call } = tool();
+    const out = await call({
+      replacements: [{ find: "1", replace: "2" }],
+      scope: "values",
+    });
+    expect(out.changes).toEqual([]);
+  });
+
+  it("puts _xll. on a PAfE function a regex replacement introduces", async () => {
+    const { call, store } = tool();
+    await call({
+      replacements: [{ find: "ACMEFX\\((\\$B\\$1)\\)", replace: "DBRW($1)" }],
+      regex: true,
+      scope: "formulas",
+      dryRun: false,
+      saveAs: "Rep/Rx.xlsm",
+      confirm: "Rep/Rx.xlsm",
+    });
+    expect(
+      part(store.get("Rep/Rx.xlsm")!, "xl/worksheets/sheet1.xml"),
+    ).toContain("<f>_xll.DBRW($B$1)+0.1</f>");
   });
 
   it("applies several pairs in order, in one write, one change per cell", async () => {
@@ -219,9 +264,9 @@ describe("tm1_replace_in_workbook", () => {
     expect(out.changeCount).toBe(2);
     expect(out.changes[0]).toMatchObject({
       cell: "A2",
-      before: '_xll.DBRW("Velt:zzPrefs",_xll.TM1USER("Velt"),"Pick")&$B$1',
+      before: 'DBRW("Velt:zzPrefs",TM1USER("Velt"),"Pick")&$B$1',
       after:
-        '_xll.DBRW(_xll.TM1PRIMARYDBNAME()&":zzPrefs",_xll.TM1USER(_xll.TM1PRIMARYDBNAME()),"Pick")&$B$1',
+        'DBRW(TM1PRIMARYDBNAME()&":zzPrefs",TM1USER(TM1PRIMARYDBNAME()),"Pick")&$B$1',
     });
     expect(files.upload).toHaveBeenCalledTimes(1);
   });

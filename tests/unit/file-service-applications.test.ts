@@ -87,11 +87,22 @@ describe("FileService, applications container", () => {
 
   it("lists documents recursively, keyed by name and without view references", async () => {
     const { svc } = makeService();
-    expect(await svc.listDocuments(undefined, "applications")).toEqual([
-      "Reports/sheet.xlsx",
-    ]);
-    expect(await svc.listDocuments("Reports", "applications")).toEqual([
-      "Reports/sheet.xlsx",
+    const paths = async (p?: string) =>
+      (await svc.listDocuments(p, "applications")).map((d) => d.path);
+    expect(await paths()).toEqual(["Reports/sheet.xlsx"]);
+    expect(await paths("Reports")).toEqual(["Reports/sheet.xlsx"]);
+  });
+
+  it("reads a listed document in one request, through the URL the walk found", async () => {
+    const { svc, calls } = makeService();
+    const [doc] = await svc.listDocuments(undefined, "applications");
+    const before = calls.length;
+    expect((await doc.read()).toString()).toBe("payload");
+    expect(calls.slice(before)).toEqual([
+      {
+        method: "GET",
+        path: `${ROOT}/Contents('Reports')/Contents('sheet.xlsx.blob')/${CAST}/Document/Content`,
+      },
     ]);
   });
 

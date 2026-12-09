@@ -15,6 +15,7 @@ import path from "node:path";
 import { z, type ZodRawShape } from "zod";
 import { registerUploadFile } from "../../src/tools/fileops/upload-file.js";
 import type { TM1Client } from "../../src/tm1-client.js";
+import { FileService } from "../../src/tm1-client/services/file-service.js";
 
 type ToolHandler = (args: Record<string, unknown>) => Promise<{
   content: Array<{ type: string; text: string }>;
@@ -38,8 +39,15 @@ function setup(readBack: () => Promise<Buffer>) {
     },
   };
   const upload = vi.fn(async () => ({ created: true, root: "Applications" }));
+  // The real uploadVerified on a fake service, so the read-back rule under
+  // test is the one the tool actually runs.
+  const files = { upload, getContentBytes: vi.fn(readBack) };
   const client = {
-    files: { upload, getContentBytes: vi.fn(readBack) },
+    files: {
+      ...files,
+      uploadVerified: (...a: Parameters<FileService["uploadVerified"]>) =>
+        FileService.prototype.uploadVerified.apply(files as never, a),
+    },
   } as unknown as TM1Client;
   registerUploadFile(
     server as unknown as Parameters<typeof registerUploadFile>[0],

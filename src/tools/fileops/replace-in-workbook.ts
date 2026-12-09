@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
-import { compileUserRegex } from "../../lib/safe-regex.js";
-import { readXlsx } from "../../lib/xlsx-scan.js";
+import { compileUserRegex, escapeRegex } from "../../lib/safe-regex.js";
+import { readXlsx, stripXll, WORKBOOK_RE } from "../../lib/xlsx-scan.js";
 import { replaceInXlsx, type Replacer } from "../../lib/xlsx-edit.js";
 import { requireConfirm } from "../confirm.js";
 import { withToolHint } from "../error-format.js";
@@ -11,18 +10,7 @@ import { DESTRUCTIVE } from "../annotations.js";
 import { defineTool } from "../define-tool.js";
 import { CONTAINER_SCHEMA } from "./container.js";
 
-const WORKBOOK_RE = /\.xls[xm]$/i;
 const LISTED_CHANGES = 200;
-
-// PAfE worksheet functions. Excel stores them as `_xll.NAME(`; written without
-// the prefix, the cell shows #NAME? after opening. Explicit DB* names only:
-// Excel has native functions starting with DB (DB, DBCS).
-const PAFE_FN_RE =
-  /(?<![\w.])(TM1[A-Z0-9_]*|DBRW|DBRA|DBR|DBSS|DBSW|DBSA|DBS|SUBNM|SUBSIZ|ELPAR|ELCOMPN|ELCOMP|ELISANC|ELISCOMP|ELISPAR|ELLEV|ELWEIGHT|ELCOUNT|DIMIX|DIMNM|DIMSIZ|ATTRN|ATTRS|DFRST|DNEXT|DNLEV|DTYPE|VIEW)\(/gi;
-const withXll = (s: string) =>
-  s.replace(PAFE_FN_RE, (_m, fn: string) => `_xll.${fn}(`);
-
-const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 /** `Reports/Plan.xlsm` → `Reports/Plan.backup-20261209T183000.xlsm` */
 function backupName(path: string, now: Date): string {
@@ -46,7 +34,8 @@ export const registerReplaceInWorkbook = defineTool({
     "`replacements` is a list of {find, replace} pairs applied in order to each cell, all in one write; a cell is reported once, with its original and final text.",
     "dryRun (default true) only lists every cell it would change, before and after. Nothing is written until dryRun=false with confirm=<target file name>.",
     "saveAs writes a new file next to the original and refuses an existing name. Without saveAs the original is replaced, after a backup copy (<name>.backup-<timestamp>.<ext>) unless backup=false.",
-    "In formulas, PAfE functions written without the `_xll.` prefix Excel stores (TM1USER(, DBRW(, TM1PRIMARYDBNAME(, …) get it added in `find` and `replace`, so find='TM1USER(\"Srv\")' matches what the file holds.",
+    "Formulas are matched as Excel shows them, without the `_xll.` prefix stored for add-in functions; the prefix is put back on write for PAfE functions (TM1USER, DBRW, TM1PRIMARYDBNAME, …) and for add-in functions the cell already used.",
+    "Numbers are replaced only when `find` matches the whole number: their stored text (0.10000000000000001, date serials) is not what Excel shows.",
     "Only the changed sheets are rewritten; macros, styles and everything else stay byte-identical. Excel recalculates on open. Defined names, data validation, charts and comments are not searched.",
     "Use tm1_search_file_content first to see where the text occurs.",
   ],
@@ -156,27 +145,23 @@ export const registerReplaceInWorkbook = defineTool({
     if (!dryRun) requireConfirm(confirm ?? "", target, "file");
 
     const flags = caseSensitive ? "g" : "gi";
-    const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const build = (f: string) => {
-      const body = regex ? f : escape(f);
-      return compileUserRegex(wholeCell ? `^(?:${body})$` : body, flags);
-    };
+    const whole = (body: string) => `^(?:${body})$`;
     // Compiled once per call, before any read: a bad pattern fails fast.
-    const steps = replacements.map(({ find, replace }) => ({
-      // wholeCell is for values; a formula is matched anywhere in its text.
-      reFormula: regex
-        ? compileUserRegex(find, flags)
-        : new RegExp(escape(withXll(find)), flags),
-      reValue: build(find),
-      formulaReplacement: regex ? replace : withXll(replace),
-      replace,
-    }));
+    const steps = replacements.map(({ find, replace }) => {
+      const body = regex ? find : escapeRegex(stripXll(find));
+      const formula = compileUserRegex(body, flags);
+      const text = wholeCell ? compileUserRegex(whole(body), flags) : formula;
+      return {
+        formula: [formula, regex ? replace : stripXll(replace)],
+        text: [text, replace],
+        number: [compileUserRegex(whole(body), flags), replace],
+      } as const;
+    });
     const replacer: Replacer = (text, kind) => {
       if (kind === "formula" ? scope === "values" : scope === "formulas")
         return text;
-      return steps.reduce((t, s) => {
-        const re = kind === "formula" ? s.reFormula : s.reValue;
-        const to = kind === "formula" ? s.formulaReplacement : s.replace;
+      return steps.reduce((t, step) => {
+        const [re, to] = step[kind];
         return regex ? t.replace(re, to) : t.replace(re, () => to);
       }, text);
     };
@@ -210,15 +195,22 @@ export const registerReplaceInWorkbook = defineTool({
         });
       }
     } else if (backup) {
-      result.backup = backupName(fileName, new Date());
-      await tm1Client.files.upload(result.backup, original, container, false);
+      const name = backupName(fileName, new Date());
+      // The 'files' container replaces silently, so a second run within the
+      // same second would overwrite the backup holding the real original.
+      if (await tm1Client.files.exists(name, container)) {
+        throw new TM1Error({
+          code: TM1ErrorCode.CONFLICT,
+          message: `Backup '${name}' already exists — refusing to overwrite it`,
+          hint: "Retry in a second.",
+        });
+      }
+      await tm1Client.files.upload(name, original, container, false);
+      result.backup = name;
     }
-    await tm1Client.files.upload(target, bytes, container, true);
+    const up = await tm1Client.files.uploadVerified(target, bytes, container);
     result.written = true;
-    result.verified = await tm1Client.files
-      .getContentBytes(target, container)
-      .then((back) => sha256(back) === sha256(bytes))
-      .catch(() => false);
+    result.verified = up.verified;
     return actionResponse(result);
   },
 });

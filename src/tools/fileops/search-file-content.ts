@@ -1,15 +1,16 @@
 import { z } from "zod";
-import { compileUserRegex } from "../../lib/safe-regex.js";
+import { compileUserRegex, escapeRegex } from "../../lib/safe-regex.js";
 import { mapSettledWithConcurrency } from "../../lib/concurrency.js";
-import { readXlsx, resolveRefs } from "../../lib/xlsx-scan.js";
-import { PAGINATION_SCHEMA, paginate } from "../pagination.js";
-import { FORMAT_SCHEMA, wrappedPageResponse, columnsOf } from "../format.js";
+import { readXlsx, resolveRefs, WORKBOOK_RE } from "../../lib/xlsx-scan.js";
+import {
+  FORMAT_SCHEMA,
+  columnsOf,
+  payloadResponse,
+  renderTable,
+} from "../format.js";
 import { READ_ONLY } from "../annotations.js";
 import { defineTool } from "../define-tool.js";
 import { CONTAINER_SCHEMA } from "./container.js";
-import { pageShapeFor } from "../schemas/common.js";
-
-const WORKBOOK_RE = /\.xls[xm]$/i;
 
 const HitSchema = z.object({
   file: z.string(),
@@ -20,6 +21,7 @@ const HitSchema = z.object({
   value: z.string().nullable().describe("Cached at last save"),
   refs: z.record(z.string(), z.string()),
 });
+type Hit = z.infer<typeof HitSchema>;
 
 const SkippedSchema = z.object({
   file: z.string(),
@@ -31,6 +33,7 @@ export const registerSearchFileContent = defineTool({
   description: [
     "Search inside the Excel workbooks (.xlsx/.xlsm) stored on the TM1 server — cell formulas and cell values — and return only the matching cells.",
     "Walks the folder recursively, reads each workbook in the MCP server's memory; no file is written and no bytes pass through the conversation.",
+    "Formulas read as Excel shows them, without the `_xll.` prefix stored for add-in functions.",
     "For a formula hit, `refs` holds the cached values of the cells and defined names it refers to, so DBRW($B$1,…) also matches when $B$1 holds the search text.",
     "Values are those Excel cached at the last save — nothing is recalculated. Legacy .xls/.xlsb and encrypted workbooks are reported under `skipped`.",
     "Use container='applications' for workbooks uploaded through PAW/PAfE.",
@@ -41,8 +44,10 @@ export const registerSearchFileContent = defineTool({
     scope: z.enum(["formulas", "values", "both"]),
     filesScanned: z.number().int(),
     skipped: z.array(SkippedSchema),
-    truncated: z.boolean(),
-    ...pageShapeFor(HitSchema),
+    truncated: z
+      .boolean()
+      .describe("maxMatches reached; later workbooks were not read"),
+    hits: z.array(HitSchema),
   },
   input: {
     pattern: z
@@ -79,97 +84,74 @@ export const registerSearchFileContent = defineTool({
       .default(500)
       .describe("Stop after this many matching cells (default 500)."),
     ...CONTAINER_SCHEMA,
-    ...PAGINATION_SCHEMA,
     ...FORMAT_SCHEMA,
   },
   handler: async (
-    {
-      pattern,
-      regex,
-      scope,
-      path,
-      maxMatches,
-      container,
-      limit,
-      offset,
-      fetchAll,
-      format,
-    },
+    { pattern, regex, scope, path, maxMatches, container, format },
     tm1Client,
   ) => {
     const re = regex
       ? compileUserRegex(pattern, "i")
-      : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    const files = (await tm1Client.files.listDocuments(path, container)).filter(
-      (f) => WORKBOOK_RE.test(f),
+      : new RegExp(escapeRegex(pattern), "i");
+    const wantFormulas = scope !== "values";
+    const wantValues = scope !== "formulas";
+    const docs = (await tm1Client.files.listDocuments(path, container)).filter(
+      (d) => WORKBOOK_RE.test(d.path),
     );
 
-    type Hit = z.infer<typeof HitSchema>;
-    const hits: Hit[] = [];
-    const skipped: Array<{ file: string; reason: string }> = [];
-    let truncated = false;
-    let filesScanned = 0;
-
-    // shortcut: each read re-resolves its path (one listing per folder level); fine for tens of workbooks, cache the walk if hundreds get slow.
-    const settled = await mapSettledWithConcurrency(files, 4, async (file) =>
-      readXlsx(await tm1Client.files.getContentBytes(file, container)),
-    );
-    settled.forEach((r, i) => {
-      const file = files[i]!;
-      if (r.status === "rejected") {
-        skipped.push({ file, reason: (r.reason as Error).message });
-        return;
-      }
-      filesScanned++;
-      const wb = r.value;
-      const bySheet = new Map<string, Map<string, string | null>>();
+    // Each workbook is matched as soon as it is read and then dropped, so at
+    // most four are held at once; hits stay in file order.
+    let found = 0;
+    const settled = await mapSettledWithConcurrency(docs, 4, async (doc) => {
+      if (found >= maxMatches) return null; // not read
+      const wb = readXlsx(await doc.read());
+      const hits: Hit[] = [];
       for (const c of wb.cells) {
-        const key = c.sheet.toLowerCase();
-        if (!bySheet.has(key)) bySheet.set(key, new Map());
-        bySheet.get(key)!.set(c.ref, c.value);
-      }
-      const lookup = (sheet: string, ref: string) =>
-        bySheet.get(sheet.toLowerCase())?.get(ref);
-      for (const c of wb.cells) {
-        if (hits.length >= maxMatches) {
-          truncated = true;
-          return;
+        let refs: Record<string, string> = {};
+        let match = wantValues && c.value !== null && re.test(c.value);
+        if (wantFormulas && c.formula !== null) {
+          refs = resolveRefs(c.formula, c.sheet, wb);
+          match ||=
+            re.test(c.formula) || Object.values(refs).some((v) => re.test(v));
         }
-        const refs =
-          c.formula !== null ? resolveRefs(c.formula, c.sheet, wb, lookup) : {};
-        const inFormula =
-          c.formula !== null &&
-          (re.test(c.formula) || Object.values(refs).some((v) => re.test(v)));
-        const inValue = c.value !== null && re.test(c.value);
-        const match =
-          scope === "formulas"
-            ? inFormula
-            : scope === "values"
-              ? inValue
-              : inFormula || inValue;
-        if (match) {
-          hits.push({
-            file,
-            sheet: c.sheet,
-            cell: c.ref,
-            range: c.range ?? null,
-            formula: c.formula,
-            value: c.value,
-            refs,
-          });
-        }
+        if (!match) continue;
+        hits.push({
+          file: doc.path,
+          sheet: c.sheet,
+          cell: c.ref,
+          range: c.range ?? null,
+          formula: c.formula,
+          value: c.value,
+          refs,
+        });
       }
+      found += hits.length;
+      return hits;
     });
 
-    const page = paginate(hits, limit, offset, fetchAll);
-    const wrapper = {
-      pattern,
-      scope,
-      filesScanned,
-      skipped,
-      truncated,
-      ...page,
-    };
+    const hits: Hit[] = [];
+    const skipped: Array<{ file: string; reason: string }> = [];
+    let filesScanned = 0;
+    let truncated = false;
+    settled.forEach((r, i) => {
+      if (r.status === "rejected") {
+        skipped.push({
+          file: docs[i]!.path,
+          reason: (r.reason as Error).message,
+        });
+      } else if (r.value === null) {
+        truncated = true;
+      } else {
+        filesScanned++;
+        hits.push(...r.value);
+      }
+    });
+    if (hits.length > maxMatches) {
+      hits.length = maxMatches;
+      truncated = true;
+    }
+
+    const payload = { pattern, scope, filesScanned, skipped, truncated, hits };
     const columns = columnsOf<Hit>([
       "file",
       "sheet",
@@ -184,9 +166,13 @@ export const registerSearchFileContent = defineTool({
             .join("  "),
       },
     ]);
-    return wrappedPageResponse(wrapper, page, format, {
-      title: `Workbook search: ${pattern} (${filesScanned} workbooks, ${skipped.length} skipped)`,
-      columns,
-    });
+    return payloadResponse(
+      payload,
+      format,
+      (p) =>
+        `## Workbook search: ${p.pattern} (${p.filesScanned} workbooks, ${p.skipped.length} skipped)\n\n` +
+        `${p.hits.length} hits${p.truncated ? " · truncated at maxMatches" : ""}\n\n` +
+        renderTable(p.hits, columns),
+    );
   },
 });

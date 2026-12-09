@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
@@ -110,34 +109,21 @@ export const registerUploadFile = defineTool({
     if (bytes.byteLength > HARD_MAX_BYTES) return tooLarge(bytes.byteLength);
 
     const result = await withToolHint(
-      tm1Client.files.upload(fileName, bytes, container, overwrite),
+      tm1Client.files.uploadVerified(fileName, bytes, container, overwrite),
       container === "applications"
         ? "A document that already exists is only replaced with overwrite=true. The parent folder must already exist (tm1_create_folder with container='applications'). v11 refuses a document directly under the Applications root — name a folder in fileName."
         : "If parent folder is missing, create it with tm1_create_folder on TM1 v12 before retrying. v11 supports root only.",
     );
 
-    // The write is two requests on every route and answers with no body, so
-    // only a read tells whether the server holds these bytes. A failed read
-    // leaves the upload standing and reports it as unverified.
-    const sha256 = sha256Of(bytes);
-    const verified = await tm1Client.files
-      .getContentBytes(fileName, container)
-      .then((back) => sha256Of(back) === sha256)
-      .catch(() => false);
-
     return actionResponse({
       success: true,
       fileName,
       bytesUploaded: bytes.byteLength,
-      sha256,
-      verified,
+      sha256: result.sha256,
+      verified: result.verified,
       created: result.created,
       updated: !result.created,
       container: result.root,
     });
   },
 });
-
-function sha256Of(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}

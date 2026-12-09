@@ -49,15 +49,14 @@ describe("readXlsx", () => {
   });
 
   it("resolves cell refs, cross-sheet refs and defined names, not ranges or strings", () => {
-    const lookup = (s: string, r: string) => cell(s, r)?.value;
     const c2 = cell("Report", "C2")!;
-    expect(resolveRefs(c2.formula!, "Report", wb, lookup)).toEqual({
+    expect(resolveRefs(c2.formula!, "Report", wb)).toEqual({
       pCube: "Qorvex",
       $B$1: "Actual",
       $A2: "Zentra",
     });
     const a5 = cell("Report", "A5")!;
-    expect(resolveRefs(a5.formula!, "Report", wb, lookup)).toEqual({
+    expect(resolveRefs(a5.formula!, "Report", wb)).toEqual({
       "'Setup & Params'!A1": "Qorvex",
     });
   });

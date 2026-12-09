@@ -31,10 +31,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // feature needs it — e.g. G1 typed the recursive tm1_analyze_callgraph output
 // schema (was z.unknown()/passthrough, now ~4.8KB) to close the drift-guard
 // blind spot, which had lifted the total past the earlier 78KB baseline; the
-// tools/list slimmer then took ~19KB back off. Raised to 67KB for
-// tm1_search_file_content (~1.4KB, most of it the shared page envelope), with
-// the total then at ~64.6KB across 123 schemas, and to 68KB for
-// tm1_replace_in_workbook (~0.8KB), total ~65.4KB across 124.
+// tools/list slimmer then took ~19KB back off. Raised from 65KB to 68KB for
+// tm1_search_file_content and tm1_replace_in_workbook (~1.8KB together); the
+// total was ~64.7KB before them and ~65.0KB across 124 schemas after.
 const BUDGET_BYTES = 68_000;
 
 const here = dirname(fileURLToPath(import.meta.url));

@@ -7,12 +7,54 @@
 // <c> elements of each sheet. Nothing is evaluated — a reference in a formula
 // is "resolved" by looking up the cached value of the cell it points at, which
 // is already that cell's final result, so no chain has to be followed.
+//
+// Excel stores add-in functions with an `_xll.` prefix it never shows. Formula
+// text is handed out without it, the way Excel displays it, and xlsx-edit puts
+// it back on write — so callers and users only ever see `DBRW(…)`.
 import { inflateRawSync } from "node:zlib";
+import { escapeRegex } from "./safe-regex.js";
 
 /** Hard cap on one inflated ZIP entry, against a crafted archive. */
 const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
 
 export class XlsxError extends Error {}
+
+/** File names this module reads and writes. */
+export const WORKBOOK_RE = /\.xls[xm]$/i;
+
+/** A <c> element: attributes in group 1, body (absent when self-closing) in group 2. */
+export const CELL_RE = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+/** A shared string: body in group 1, absent for an empty <si/>. */
+export const SI_RE = /<si>([\s\S]*?)<\/si>|<si\/>/g;
+
+// PAfE worksheet functions, which Excel stores as `_xll.NAME(`. Explicit DB*
+// names only: Excel has native functions starting with DB (DB, DBCS).
+const PAFE_FUNCTIONS =
+  "TM1[A-Z0-9_]*|DBRW|DBRA|DBR|DBSS|DBSW|DBSA|DBS|SUBNM|SUBSIZ|ELPAR|ELCOMPN|ELCOMP|ELISANC|ELISCOMP|ELISPAR|ELLEV|ELWEIGHT|ELCOUNT|DIMIX|DIMNM|DIMSIZ|ATTRN|ATTRS|DFRST|DNEXT|DNLEV|DTYPE|VIEW";
+const XLL_RE = /(?<![\w.])_xll\.(?=[A-Za-z_][\w.]*\()/g;
+
+/** Formula text as Excel shows it: without the stored `_xll.` prefixes. */
+export const stripXll = (formula: string) => formula.replace(XLL_RE, "");
+
+/**
+ * Put `_xll.` back on every PAfE function and on every other function in
+ * `alsoXll` (add-in functions the original formula carried); without it Excel
+ * shows #NAME? after opening.
+ */
+export function addXll(formula: string, alsoXll: Iterable<string>): string {
+  const extra = [...alsoXll].map(escapeRegex);
+  const re = new RegExp(
+    `(?<![\\w.])(${[PAFE_FUNCTIONS, ...extra].join("|")})\\(`,
+    "gi",
+  );
+  return formula.replace(re, (_m, fn: string) => `_xll.${fn}(`);
+}
+
+/** Names of the functions a stored formula calls with `_xll.`. */
+export const xllNames = (formula: string) =>
+  [...formula.matchAll(/(?<![\w.])_xll\.([A-Za-z_][\w.]*)\(/g)].map(
+    (m) => m[1]!,
+  );
 
 export interface ZipEntry {
   name: string;
@@ -88,13 +130,19 @@ export function entryBytes(buf: Buffer, e: ZipEntry): Buffer | undefined {
   return undefined;
 }
 
-export function readZip(buf: Buffer): Map<string, Buffer> {
-  const out = new Map<string, Buffer>();
-  for (const e of listZip(buf).entries) {
-    const bytes = entryBytes(buf, e);
-    if (bytes !== undefined) out.set(e.name, bytes);
-  }
-  return out;
+/**
+ * The archive's central directory plus a reader that inflates one part on
+ * demand: a scan needs three or four parts, not the VBA project, images or
+ * pivot caches.
+ */
+export function openParts(buf: Buffer) {
+  const zip = listZip(buf);
+  const byName = new Map(zip.entries.map((e) => [e.name, e]));
+  const read = (name: string): string | undefined => {
+    const e = byName.get(name);
+    return e && entryBytes(buf, e)?.toString("utf8");
+  };
+  return { ...zip, read };
 }
 
 export function decodeXml(s: string): string {
@@ -116,8 +164,15 @@ export function decodeXml(s: string): string {
   );
 }
 
+const ATTR_RES = new Map<string, RegExp>();
+
 export function attr(tag: string, name: string): string | undefined {
-  const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
+  let re = ATTR_RES.get(name);
+  if (re === undefined) {
+    re = new RegExp(`\\s${name}="([^"]*)"`);
+    ATTR_RES.set(name, re);
+  }
+  const m = re.exec(tag);
   return m ? decodeXml(m[1]!) : undefined;
 }
 
@@ -147,6 +202,8 @@ export interface XlsxWorkbook {
   cells: XlsxCell[];
   /** Defined names: global ones under their name, sheet-local ones under "Sheet!Name". */
   names: Map<string, string>;
+  /** Cached value of a cell (sheet name case-insensitive, ref without "$"). */
+  value: (sheet: string, ref: string) => string | null | undefined;
 }
 
 /** Worksheet names and the ZIP part each lives in, in workbook order. */
@@ -171,21 +228,21 @@ export function sheetParts(
 }
 
 export function readXlsx(buf: Buffer): XlsxWorkbook {
-  const zip = readZip(buf);
-  const text = (name: string) => zip.get(name)?.toString("utf8");
+  const { read: text } = openParts(buf);
   const workbook = text("xl/workbook.xml");
   if (workbook === undefined)
     throw new XlsxError("no xl/workbook.xml in archive");
 
   const shared: string[] = [];
-  for (const m of (text("xl/sharedStrings.xml") ?? "").matchAll(
-    /<si>([\s\S]*?)<\/si>|<si\/>/g,
-  )) {
+  for (const m of (text("xl/sharedStrings.xml") ?? "").matchAll(SI_RE)) {
     shared.push(m[1] === undefined ? "" : runText(m[1]));
   }
 
   const sheets = sheetParts(workbook, text("xl/_rels/workbook.xml.rels"));
 
+  const allSheets = [...workbook.matchAll(/<sheet\b[^>]*>/g)].map((m) =>
+    attr(m[0], "name"),
+  );
   const names = new Map<string, string>();
   for (const m of workbook.matchAll(
     /<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g,
@@ -193,8 +250,9 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
     const name = attr(m[1]!, "name");
     if (name === undefined) continue;
     const local = attr(m[1]!, "localSheetId");
+    // localSheetId counts every <sheet>, also one whose part did not resolve.
     const key =
-      local === undefined ? name : `${sheets[Number(local)]?.name}!${name}`;
+      local === undefined ? name : `${allSheets[Number(local)]}!${name}`;
     names.set(key.toLowerCase(), decodeXml(m[2]!));
   }
 
@@ -202,7 +260,7 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
   for (const { name: sheet, part } of sheets) {
     const xml = text(part);
     if (xml === undefined) continue;
-    for (const m of xml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const m of xml.matchAll(CELL_RE)) {
       const head = m[1]!;
       const body = m[2] ?? "";
       const ref = attr(head, "r");
@@ -215,7 +273,7 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
       let formula: string | null = null;
       let range: string | undefined;
       if (f && f[2] !== undefined) {
-        formula = decodeXml(f[2]);
+        formula = stripXll(decodeXml(f[2]));
         if (attr(f[1]!, "t") === "shared") range = attr(f[1]!, "ref");
       }
       const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
@@ -231,7 +289,15 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
       cells.push({ sheet, ref, formula, value, ...(range ? { range } : {}) });
     }
   }
-  return { cells, names };
+  const bySheet = new Map<string, Map<string, string | null>>();
+  for (const c of cells) {
+    const key = c.sheet.toLowerCase();
+    if (!bySheet.has(key)) bySheet.set(key, new Map());
+    bySheet.get(key)!.set(c.ref, c.value);
+  }
+  const value = (sheet: string, ref: string) =>
+    bySheet.get(sheet.toLowerCase())?.get(ref);
+  return { cells, names, value };
 }
 
 // Cell references in a formula: optional sheet prefix, then $A$1-style.
@@ -251,7 +317,6 @@ export function resolveRefs(
   formula: string,
   sheet: string,
   wb: XlsxWorkbook,
-  lookup: (sheet: string, ref: string) => string | null | undefined,
 ): Record<string, string> {
   const out: Record<string, string> = {};
   const code = formula.replace(/"(?:[^"]|"")*"/g, (s) => " ".repeat(s.length));
@@ -269,7 +334,7 @@ export function resolveRefs(
         : m[1]
       : onSheet;
     if (s.startsWith("[")) return undefined; // another workbook
-    return lookup(s, m[2]!.replace(/\$/g, ""));
+    return wb.value(s, m[2]!.replace(/\$/g, ""));
   };
   for (const m of code.matchAll(REF_RE)) {
     const v = cellRef(m[0], sheet);

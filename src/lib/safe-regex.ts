@@ -83,3 +83,7 @@ export function compileUserRegex(
     });
   }
 }
+
+/** `s` as a regex that matches it literally. */
+export const escapeRegex = (s: string) =>
+  s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
