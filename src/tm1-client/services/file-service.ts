@@ -185,6 +185,40 @@ export class FileService {
   }
 
   /**
+   * Paths of every document under `path`, folders walked recursively. A
+   * ViewReference carries no bytes and is left out. v11 `Blobs` has no
+   * folders, so there the plain listing is the whole answer.
+   */
+  async listDocuments(
+    path?: string,
+    container: FileContainer = "files",
+  ): Promise<string[]> {
+    const segments = path ? splitPath(path) : [];
+    if (container === "files" && this.root === "Blobs") {
+      return (await this.list(path)).map((n) => [...segments, n].join("/"));
+    }
+    const start =
+      container === "applications"
+        ? (await this.appsResolve(segments)).url
+        : filesUrl("Files", segments);
+    const out: string[] = [];
+    const walk = async (url: string, prefix: string[]): Promise<void> => {
+      for (const e of await this.childrenOf(url)) {
+        if (e.kind === "Folder") {
+          await walk(`${url}/Contents('${odataKey(e.id)}')`, [
+            ...prefix,
+            e.name,
+          ]);
+        } else if (e.kind !== "ViewReference") {
+          out.push([...prefix, e.name].join("/"));
+        }
+      }
+    };
+    await walk(start, segments);
+    return out;
+  }
+
+  /**
    * Get the content of a file from TM1 server's blob/file storage.
    * Returns raw text (CSV/TXT/etc).
    */

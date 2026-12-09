@@ -50,6 +50,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tm1_upload_file` into the Applications tree no longer walks the path twice.** After creating
   the document it lists the folder once to learn its ID; replacing a document needs no extra request.
 
+### Added
+
+- **`tm1_search_file_content` searches inside the Excel workbooks on the server.** It walks a folder
+  recursively, reads every `.xlsx`/`.xlsm` in memory and returns only the matching cells: file,
+  sheet, cell, formula and cached value. Nothing is written to disk and no bytes pass through the
+  conversation. For a formula it also looks up the values of the single cells and defined names it
+  refers to, so `DBRW(pCube,$B$1,…)` is found when `pCube` or `$B$1` holds the search text. These
+  are the values Excel stored at the last save; nothing is recalculated, and ranges, `INDIRECT`
+  and references into other workbooks stay unresolved. A copied formula is reported once, on its
+  first cell, with the range it covers. Legacy `.xls`, `.xlsb` and encrypted workbooks are listed
+  under `skipped`. Works in both containers; `container: "applications"` is the tree PAW and PAfE
+  upload to.
+
 ### Fixed
 
 - **`tm1_delete_file` refuses a v12 entry it cannot tell from a folder.** It recognises a folder by the

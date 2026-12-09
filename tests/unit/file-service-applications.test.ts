@@ -85,6 +85,16 @@ describe("FileService, applications container", () => {
     );
   });
 
+  it("lists documents recursively, keyed by name and without view references", async () => {
+    const { svc } = makeService();
+    expect(await svc.listDocuments(undefined, "applications")).toEqual([
+      "Reports/sheet.xlsx",
+    ]);
+    expect(await svc.listDocuments("Reports", "applications")).toEqual([
+      "Reports/sheet.xlsx",
+    ]);
+  });
+
   it("refuses a view reference by name instead of fetching nothing", async () => {
     const { svc } = makeService();
     await expect(
