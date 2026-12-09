@@ -14,7 +14,21 @@ const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
 
 export class XlsxError extends Error {}
 
-function readZip(buf: Buffer): Map<string, Buffer> {
+export interface ZipEntry {
+  name: string;
+  flags: number;
+  method: number;
+  compSize: number;
+  /** Offset and length of the entry's central-directory record. */
+  cdOffset: number;
+  cdLength: number;
+  /** Offset of the local header and of the (compressed) data behind it. */
+  local: number;
+  dataStart: number;
+}
+
+/** Central directory of a ZIP, plus the offset of its end record. */
+export function listZip(buf: Buffer): { entries: ZipEntry[]; eocd: number } {
   // End of central directory: 22 bytes plus a comment of up to 65535.
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
@@ -34,34 +48,56 @@ function readZip(buf: Buffer): Map<string, Buffer> {
   if (count === 0xffff || p === 0xffffffff) {
     throw new XlsxError("ZIP64 archives are not supported");
   }
-  const out = new Map<string, Buffer>();
+  const entries: ZipEntry[] = [];
   for (let n = 0; n < count; n++) {
     if (buf.readUInt32LE(p) !== 0x02014b50) {
       throw new XlsxError("corrupt ZIP central directory");
     }
     const flags = buf.readUInt16LE(p + 8);
-    const method = buf.readUInt16LE(p + 10);
-    const compSize = buf.readUInt32LE(p + 20);
     const nameLen = buf.readUInt16LE(p + 28);
-    const extraLen = buf.readUInt16LE(p + 30);
-    const commentLen = buf.readUInt16LE(p + 32);
+    const cdLength =
+      46 + nameLen + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
     const local = buf.readUInt32LE(p + 42);
-    const name = buf.toString("utf8", p + 46, p + 46 + nameLen);
-    p += 46 + nameLen + extraLen + commentLen;
     if (flags & 1)
       throw new XlsxError("encrypted ZIP entries are not supported");
-    const start =
-      local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-    const raw = buf.subarray(start, start + compSize);
-    if (method === 0) out.set(name, raw);
-    else if (method === 8)
-      out.set(name, inflateRawSync(raw, { maxOutputLength: MAX_ENTRY_BYTES }));
-    // Other methods do not occur in Office files; such an entry is left out.
+    entries.push({
+      name: buf.toString("utf8", p + 46, p + 46 + nameLen),
+      flags,
+      method: buf.readUInt16LE(p + 10),
+      compSize: buf.readUInt32LE(p + 20),
+      cdOffset: p,
+      cdLength,
+      local,
+      dataStart:
+        local +
+        30 +
+        buf.readUInt16LE(local + 26) +
+        buf.readUInt16LE(local + 28),
+    });
+    p += cdLength;
+  }
+  return { entries, eocd };
+}
+
+/** Uncompressed bytes of an entry, or undefined for a method Office never uses. */
+export function entryBytes(buf: Buffer, e: ZipEntry): Buffer | undefined {
+  const raw = buf.subarray(e.dataStart, e.dataStart + e.compSize);
+  if (e.method === 0) return raw;
+  if (e.method === 8)
+    return inflateRawSync(raw, { maxOutputLength: MAX_ENTRY_BYTES });
+  return undefined;
+}
+
+export function readZip(buf: Buffer): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  for (const e of listZip(buf).entries) {
+    const bytes = entryBytes(buf, e);
+    if (bytes !== undefined) out.set(e.name, bytes);
   }
   return out;
 }
 
-function decodeXml(s: string): string {
+export function decodeXml(s: string): string {
   return s.replace(
     /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
     (_, e: string) => {
@@ -80,13 +116,13 @@ function decodeXml(s: string): string {
   );
 }
 
-function attr(tag: string, name: string): string | undefined {
+export function attr(tag: string, name: string): string | undefined {
   const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
   return m ? decodeXml(m[1]!) : undefined;
 }
 
 /** Text of an <si> or <is>: every <t> run, without phonetic (<rPh>) runs. */
-function runText(xml: string): string {
+export function runText(xml: string): string {
   const plain = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "");
   let s = "";
   for (const m of plain.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)) {
@@ -113,6 +149,27 @@ export interface XlsxWorkbook {
   names: Map<string, string>;
 }
 
+/** Worksheet names and the ZIP part each lives in, in workbook order. */
+export function sheetParts(
+  workbook: string,
+  relsXml: string | undefined,
+): Array<{ name: string; part: string }> {
+  const rels = new Map<string, string>();
+  for (const m of (relsXml ?? "").matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = attr(m[0], "Id");
+    const target = attr(m[0], "Target");
+    if (id && target)
+      rels.set(id, target.startsWith("/") ? target.slice(1) : `xl/${target}`);
+  }
+  const sheets: Array<{ name: string; part: string }> = [];
+  for (const m of workbook.matchAll(/<sheet\b[^>]*>/g)) {
+    const name = attr(m[0], "name");
+    const part = rels.get(attr(m[0], "r:id") ?? "");
+    if (name !== undefined && part !== undefined) sheets.push({ name, part });
+  }
+  return sheets;
+}
+
 export function readXlsx(buf: Buffer): XlsxWorkbook {
   const zip = readZip(buf);
   const text = (name: string) => zip.get(name)?.toString("utf8");
@@ -127,22 +184,7 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
     shared.push(m[1] === undefined ? "" : runText(m[1]));
   }
 
-  const rels = new Map<string, string>();
-  for (const m of (text("xl/_rels/workbook.xml.rels") ?? "").matchAll(
-    /<Relationship\b[^>]*>/g,
-  )) {
-    const id = attr(m[0], "Id");
-    const target = attr(m[0], "Target");
-    if (id && target)
-      rels.set(id, target.startsWith("/") ? target.slice(1) : `xl/${target}`);
-  }
-
-  const sheets: Array<{ name: string; part: string }> = [];
-  for (const m of workbook.matchAll(/<sheet\b[^>]*>/g)) {
-    const name = attr(m[0], "name");
-    const part = rels.get(attr(m[0], "r:id") ?? "");
-    if (name !== undefined && part !== undefined) sheets.push({ name, part });
-  }
+  const sheets = sheetParts(workbook, text("xl/_rels/workbook.xml.rels"));
 
   const names = new Map<string, string>();
   for (const m of workbook.matchAll(

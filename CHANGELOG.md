@@ -62,6 +62,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first cell, with the range it covers. Legacy `.xls`, `.xlsb` and encrypted workbooks are listed
   under `skipped`. Works in both containers; `container: "applications"` is the tree PAW and PAfE
   upload to.
+- **`tm1_replace_in_workbook` finds and replaces text in the cells of one workbook on the server.**
+  Formulas, constant values or both; plain text or regex; `wholeCell` keeps `1000` from hitting
+  `10000`. A dry run is the default and lists every cell with its old and new text. Writing needs
+  `dryRun: false` and `confirm` set to the target name. `saveAs` writes a new file and refuses an
+  existing name. Without it, the original is replaced after a backup copy
+  (`<name>.backup-<UTC timestamp>.<ext>`). In formulas, PAfE functions written without `_xll.`
+  (`TM1USER(`, `DBRW(`, `TM1PRIMARYDBNAME(`, …) get the prefix Excel stores, so they match and do
+  not turn into `#NAME?`. Only the changed sheets and the shared-string table are rewritten. Every
+  other part of the file, macros included, stays byte for byte, and Excel recalculates on open. The
+  upload is read back and compared by SHA-256. Defined names, data validation, charts and comments
+  are not touched.
 
 ### Fixed
 

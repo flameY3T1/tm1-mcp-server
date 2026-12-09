@@ -118,6 +118,7 @@ import { registerCreateFolder } from "./fileops/create-folder.js";
 import { registerDeleteFile } from "./fileops/delete-file.js";
 import { registerSearchFiles } from "./fileops/search-files.js";
 import { registerSearchFileContent } from "./fileops/search-file-content.js";
+import { registerReplaceInWorkbook } from "./fileops/replace-in-workbook.js";
 
 // Analysis tools
 import { registerAnalyzeCallgraph } from "./analysis/analyze-callgraph.js";
@@ -272,6 +273,7 @@ const REGISTRARS: ToolRegistrar[] = [
   registerDeleteFile,
   registerSearchFiles,
   registerSearchFileContent,
+  registerReplaceInWorkbook,
 
   // Analysis
   registerAnalyzeCallgraph,

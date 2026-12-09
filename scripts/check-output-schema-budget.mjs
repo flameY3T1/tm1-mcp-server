@@ -33,8 +33,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // blind spot, which had lifted the total past the earlier 78KB baseline; the
 // tools/list slimmer then took ~19KB back off. Raised to 67KB for
 // tm1_search_file_content (~1.4KB, most of it the shared page envelope), with
-// the total then at ~64.6KB across 123 schemas.
-const BUDGET_BYTES = 67_000;
+// the total then at ~64.6KB across 123 schemas, and to 68KB for
+// tm1_replace_in_workbook (~0.8KB), total ~65.4KB across 124.
+const BUDGET_BYTES = 68_000;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
