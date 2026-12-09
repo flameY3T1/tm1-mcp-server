@@ -64,7 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   upload to.
 - **`tm1_replace_in_workbook` finds and replaces text in the cells of one workbook on the server.**
   Formulas, constant values or both; plain text or regex; `wholeCell` keeps `1000` from hitting
-  `10000`. A dry run is the default and lists every cell with its old and new text. Writing needs
+  `10000`. `replacements` takes several find/replace pairs, applied in order and written once. A
+  dry run is the default and lists every cell with its old and new text. Writing needs
   `dryRun: false` and `confirm` set to the target name. `saveAs` writes a new file and refuses an
   existing name. Without it, the original is replaced after a backup copy
   (`<name>.backup-<UTC timestamp>.<ext>`). In formulas, PAfE functions written without `_xll.`

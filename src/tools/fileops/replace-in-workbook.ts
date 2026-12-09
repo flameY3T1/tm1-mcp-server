@@ -43,6 +43,7 @@ export const registerReplaceInWorkbook = defineTool({
   name: "tm1_replace_in_workbook",
   description: [
     "Find and replace text in the cells of one Excel workbook (.xlsx/.xlsm) stored on the TM1 server — formulas and/or cell values — and save it as a new file or over the original.",
+    "`replacements` is a list of {find, replace} pairs applied in order to each cell, all in one write; a cell is reported once, with its original and final text.",
     "dryRun (default true) only lists every cell it would change, before and after. Nothing is written until dryRun=false with confirm=<target file name>.",
     "saveAs writes a new file next to the original and refuses an existing name. Without saveAs the original is replaced, after a backup copy (<name>.backup-<timestamp>.<ext>) unless backup=false.",
     "In formulas, PAfE functions written without the `_xll.` prefix Excel stores (TM1USER(, DBRW(, TM1PRIMARYDBNAME(, …) get it added in `find` and `replace`, so find='TM1USER(\"Srv\")' matches what the file holds.",
@@ -68,15 +69,25 @@ export const registerReplaceInWorkbook = defineTool({
       .string()
       .min(1)
       .describe("Workbook to edit (path in the container)."),
-    find: z
-      .string()
+    replacements: z
+      .array(
+        z.object({
+          find: z
+            .string()
+            .min(1)
+            .max(2000)
+            .describe("Text to find. A JavaScript regex when regex=true."),
+          replace: z
+            .string()
+            .max(2000)
+            .describe("Replacement. With regex=true, $1… refer to groups."),
+        }),
+      )
       .min(1)
-      .max(2000)
-      .describe("Text to find. A JavaScript regex when regex=true."),
-    replace: z
-      .string()
-      .max(2000)
-      .describe("Replacement. With regex=true, $1… refer to groups."),
+      .max(50)
+      .describe(
+        "Pairs applied in this order; each sees the result of the previous one.",
+      ),
     regex: z.boolean().optional().default(false),
     caseSensitive: z.boolean().optional().default(false),
     scope: z
@@ -118,8 +129,7 @@ export const registerReplaceInWorkbook = defineTool({
   handler: async (
     {
       fileName,
-      find,
-      replace,
+      replacements,
       regex,
       caseSensitive,
       scope,
@@ -151,23 +161,24 @@ export const registerReplaceInWorkbook = defineTool({
       const body = regex ? f : escape(f);
       return compileUserRegex(wholeCell ? `^(?:${body})$` : body, flags);
     };
-    // wholeCell is for values; a formula is matched anywhere in its text.
-    const reFormula = regex
-      ? compileUserRegex(find, flags)
-      : new RegExp(escape(withXll(find)), flags);
-    const reValue = build(find);
-    const formulaReplacement = regex ? replace : withXll(replace);
+    // Compiled once per call, before any read: a bad pattern fails fast.
+    const steps = replacements.map(({ find, replace }) => ({
+      // wholeCell is for values; a formula is matched anywhere in its text.
+      reFormula: regex
+        ? compileUserRegex(find, flags)
+        : new RegExp(escape(withXll(find)), flags),
+      reValue: build(find),
+      formulaReplacement: regex ? replace : withXll(replace),
+      replace,
+    }));
     const replacer: Replacer = (text, kind) => {
-      if (kind === "formula") {
-        if (scope === "values") return text;
-        return regex
-          ? text.replace(reFormula, formulaReplacement)
-          : text.replace(reFormula, () => formulaReplacement);
-      }
-      if (scope === "formulas") return text;
-      return regex
-        ? text.replace(reValue, replace)
-        : text.replace(reValue, () => replace);
+      if (kind === "formula" ? scope === "values" : scope === "formulas")
+        return text;
+      return steps.reduce((t, s) => {
+        const re = kind === "formula" ? s.reFormula : s.reValue;
+        const to = kind === "formula" ? s.formulaReplacement : s.replace;
+        return regex ? t.replace(re, to) : t.replace(re, () => to);
+      }, text);
     };
 
     const original = await withToolHint(

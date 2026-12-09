@@ -136,8 +136,9 @@ function tool(existing: string[] = []) {
 
 describe("tm1_replace_in_workbook", () => {
   const swap = {
-    find: 'TM1USER("Velt")',
-    replace: "TM1USER(TM1PRIMARYDBNAME())",
+    replacements: [
+      { find: 'TM1USER("Velt")', replace: "TM1USER(TM1PRIMARYDBNAME())" },
+    ],
     scope: "formulas",
   };
 
@@ -196,11 +197,32 @@ describe("tm1_replace_in_workbook", () => {
   it("wholeCell keeps 1000 from hitting 10000", async () => {
     const { call } = tool();
     const out = await call({
-      find: "1000",
-      replace: "1100",
+      replacements: [{ find: "1000", replace: "1100" }],
       scope: "values",
       wholeCell: true,
     });
     expect(out.changes.map((c: { cell: string }) => c.cell)).toEqual(["C3"]);
+  });
+
+  it("applies several pairs in order, in one write, one change per cell", async () => {
+    const { call, files } = tool();
+    const out = await call({
+      replacements: [
+        ...swap.replacements,
+        { find: '"Velt:', replace: 'TM1PRIMARYDBNAME()&":' },
+      ],
+      scope: "formulas",
+      dryRun: false,
+      saveAs: "Rep/Both.xlsm",
+      confirm: "Rep/Both.xlsm",
+    });
+    expect(out.changeCount).toBe(2);
+    expect(out.changes[0]).toMatchObject({
+      cell: "A2",
+      before: '_xll.DBRW("Velt:zzPrefs",_xll.TM1USER("Velt"),"Pick")&$B$1',
+      after:
+        '_xll.DBRW(_xll.TM1PRIMARYDBNAME()&":zzPrefs",_xll.TM1USER(_xll.TM1PRIMARYDBNAME()),"Pick")&$B$1',
+    });
+    expect(files.upload).toHaveBeenCalledTimes(1);
   });
 });
