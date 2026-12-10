@@ -145,27 +145,32 @@ export const registerReplaceInWorkbook = defineTool({
 
     const flags = caseSensitive ? "g" : "gi";
     const whole = (body: string) => `^(?:${body})$`;
+    // Only a regex replacement expands $1…; a literal one is taken as is.
+    const sub = (body: string, to: string) => {
+      const re = compileUserRegex(body, flags);
+      return regex
+        ? (t: string) => t.replace(re, to)
+        : (t: string) => t.replace(re, () => to);
+    };
     // Compiled once per call, before any read: a bad pattern fails fast.
     const steps = replacements.map(({ find, replace }) => {
       // Values are matched as typed: only formulas hide the `_xll.` prefix.
       const body = regex ? find : escapeRegex(find);
-      const formulaBody = regex ? find : escapeRegex(stripXll(find));
-      const formula = compileUserRegex(formulaBody, flags);
-      const text = compileUserRegex(wholeCell ? whole(body) : body, flags);
       return {
-        formula: [formula, regex ? replace : stripXll(replace)],
-        text: [text, replace],
-        number: [compileUserRegex(whole(body), flags), replace],
-      } as const;
+        formula: regex
+          ? sub(find, replace)
+          : sub(escapeRegex(stripXll(find)), stripXll(replace)),
+        text: sub(wholeCell ? whole(body) : body, replace),
+        number: sub(whole(body), replace),
+      };
     });
-    const replacer: Replacer = (text, kind) => {
-      if (kind === "formula" ? scope === "values" : scope === "formulas")
-        return text;
-      return steps.reduce((t, step) => {
-        const [re, to] = step[kind];
-        return regex ? t.replace(re, to) : t.replace(re, () => to);
-      }, text);
+    const inScope = {
+      formula: scope !== "values",
+      text: scope !== "formulas",
+      number: scope !== "formulas",
     };
+    const replacer: Replacer = (text, kind) =>
+      inScope[kind] ? steps.reduce((t, step) => step[kind](t), text) : text;
 
     const original = await withToolHint(
       tm1Client.files.getContentBytes(fileName, container),
