@@ -15,10 +15,11 @@ import {
   SI_RE,
   XlsxError,
   addXll,
-  attr,
+  cellParts,
   decodeXml,
   openParts,
   runText,
+  sharedStringParts,
   sheetParts,
   stripXll,
   xllNames,
@@ -74,7 +75,7 @@ export function replaceInXlsx(
   // Shared strings: one entry can back many cells. An entry is edited only
   // when a cell uses it, so nothing changes that is not in the report.
   const sstXml = read("xl/sharedStrings.xml");
-  const sstInner = [...(sstXml ?? "").matchAll(SI_RE)].map((m) => m[1] ?? "");
+  const sstInner = sharedStringParts(sstXml);
   const sstHit = new Map<number, Omit<CellChange, "sheet" | "cell" | "kind">>();
   const sharedChange = (idx: number) => {
     if (!sstHit.has(idx) && idx < sstInner.length) {
@@ -94,10 +95,10 @@ export function replaceInXlsx(
     const xml = read(part);
     if (xml === undefined) continue;
     let touched = false;
-    const next = xml.replace(CELL_RE, (whole, head: string, body?: string) => {
-      if (body === undefined) return whole;
-      const cell = attr(head, "r") ?? "?";
-      const type = attr(head, "t");
+    const next = xml.replace(CELL_RE, (whole, head: string, raw?: string) => {
+      if (raw === undefined) return whole;
+      const { body, ref, type, f, v } = cellParts(head, raw);
+      const cell = ref ?? "?";
       const change = (
         kind: CellChange["kind"],
         before: string,
@@ -107,19 +108,18 @@ export function replaceInXlsx(
         touched = true;
         changes.push({ sheet, cell, kind, before, after, ...extra });
       };
-      const f = /(<f\b[^>]*?>)([\s\S]*?)(<\/f>)/.exec(body);
       if (f) {
-        const stored = decodeXml(f[2]!);
+        if (f.text === undefined) return whole; // follower of a shared formula
+        const stored = decodeXml(f.text);
         const before = stripXll(stored);
         const after = replace(before, "formula");
         if (after === before) return whole;
         change("formula", before, after);
         const text = escapeXml(addXll(after, xllNames(stored)));
-        return whole.replace(f[0], () => `${f[1]}${text}${f[3]}`);
+        return whole.replace(f.match, () => `${f.open}>${text}</f>`);
       }
-      if (/<f\b/.test(body)) return whole; // follower of a shared formula
       if (type === "s") {
-        const hit = sharedChange(Number(/<v>(\d+)<\/v>/.exec(body)?.[1]));
+        const hit = sharedChange(Number(v?.text));
         if (hit) changes.push({ sheet, cell, kind: "value", ...hit });
         return whole;
       }
@@ -133,15 +133,14 @@ export function replaceInXlsx(
           () => `<is>${textElement(after)}</is>`,
         );
       }
-      const v = /<v>([\s\S]*?)<\/v>/.exec(body);
       if (!v) return whole;
-      const before = decodeXml(v[1]!);
+      const before = decodeXml(v.text);
       if (type === "str") {
         // A string constant some writers store without a formula.
         const after = replace(before, "text");
         if (after === before) return whole;
         change("value", before, after);
-        return whole.replace(v[0], () => `<v>${escapeXml(after)}</v>`);
+        return whole.replace(v.match, () => `<v>${escapeXml(after)}</v>`);
       }
       // Booleans, errors and ISO dates are not text a user typed.
       if (type !== undefined && type !== "n") return whole;
@@ -149,10 +148,10 @@ export function replaceInXlsx(
       if (after === before) return whole;
       change("value", before, after);
       if (NUMBER_RE.test(after))
-        return whole.replace(v[0], () => `<v>${after}</v>`);
+        return whole.replace(v.match, () => `<v>${after}</v>`);
       // A number replaced by text becomes an inline string.
       const newHead = head.replace(/\st="n"/, "") + ' t="inlineStr"';
-      return `<c${newHead}>${body.replace(v[0], () => `<is>${textElement(after)}</is>`)}</c>`;
+      return `<c${newHead}>${body.replace(v.match, () => `<is>${textElement(after)}</is>`)}</c>`;
     });
     if (touched) updated.set(part, next);
   }

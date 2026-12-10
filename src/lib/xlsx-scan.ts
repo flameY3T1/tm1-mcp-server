@@ -27,6 +27,46 @@ export const CELL_RE = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
 /** A shared string: body in group 1, absent for an empty <si/>. */
 export const SI_RE = /<si>([\s\S]*?)<\/si>|<si\/>/g;
 
+/** Raw inner XML of every shared string, in index order. */
+export const sharedStringParts = (xml: string | undefined): string[] =>
+  [...(xml ?? "").matchAll(SI_RE)].map((m) => m[1] ?? "");
+
+/** The pieces of one <c> element as stored, text still XML-encoded. */
+export interface CellParts {
+  /** Body of the element, "" when it is self-closing. */
+  body: string;
+  ref: string | undefined;
+  type: string | undefined;
+  /**
+   * The <f> element: `open` is its start tag without the closing ">", `text`
+   * is unset for a follower of a copied formula, which carries no text.
+   */
+  f?: { match: string; open: string; attrs: string; text?: string };
+  v?: { match: string; text: string };
+}
+
+/** Split a <c> element (the groups of CELL_RE) for the reader and the editor alike. */
+export function cellParts(head: string, body = ""): CellParts {
+  const f = /(<f\b([^>]*?))(?:\/>|>([\s\S]*?)<\/f>)/.exec(body);
+  const v = /<v>([\s\S]*?)<\/v>/.exec(body);
+  return {
+    body,
+    ref: attr(head, "r"),
+    type: attr(head, "t"),
+    ...(f
+      ? {
+          f: {
+            match: f[0],
+            open: f[1]!,
+            attrs: f[2]!,
+            ...(f[3] !== undefined ? { text: f[3] } : {}),
+          },
+        }
+      : {}),
+    ...(v ? { v: { match: v[0], text: v[1]! } } : {}),
+  };
+}
+
 // PAfE worksheet functions, which Excel stores as `_xll.NAME(`. Explicit DB*
 // names only: Excel has native functions starting with DB (DB, DBCS).
 const PAFE_FUNCTIONS =
@@ -245,10 +285,7 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
   if (workbook === undefined)
     throw new XlsxError("no xl/workbook.xml in archive");
 
-  const shared: string[] = [];
-  for (const m of (text("xl/sharedStrings.xml") ?? "").matchAll(SI_RE)) {
-    shared.push(m[1] === undefined ? "" : runText(m[1]));
-  }
+  const shared = sharedStringParts(text("xl/sharedStrings.xml")).map(runText);
 
   const sheets = sheetParts(workbook, text("xl/_rels/workbook.xml.rels"));
 
@@ -273,26 +310,21 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
     const xml = text(part);
     if (xml === undefined) continue;
     for (const m of xml.matchAll(CELL_RE)) {
-      const head = m[1]!;
-      const body = m[2] ?? "";
-      const ref = attr(head, "r");
+      const { body, ref, type, f, v } = cellParts(m[1]!, m[2]);
       if (ref === undefined) continue;
-      const type = attr(head, "t");
-      const f = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/.exec(body);
       // A copied formula keeps its text only in the first cell of the range;
       // the others carry an empty <f t="shared" si="…"/> and are skipped as
       // formulas, the master reporting the whole range instead.
       let formula: string | null = null;
       let range: string | undefined;
-      if (f && f[2] !== undefined) {
-        formula = stripXll(decodeXml(f[2]));
-        if (attr(f[1]!, "t") === "shared") range = attr(f[1]!, "ref");
+      if (f?.text !== undefined) {
+        formula = stripXll(decodeXml(f.text));
+        if (attr(f.attrs, "t") === "shared") range = attr(f.attrs, "ref");
       }
-      const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
       let value: string | null = null;
       if (type === "inlineStr") value = runText(body);
       else if (v !== undefined) {
-        const raw = decodeXml(v);
+        const raw = decodeXml(v.text);
         if (type === "s") value = shared[Number(raw)] ?? null;
         else if (type === "b") value = raw === "1" ? "TRUE" : "FALSE";
         else value = raw;
