@@ -533,6 +533,43 @@ describe("SessionManager", () => {
       expect(sm.isSessionActive()).toBe(false);
     });
 
+    it("a keep-alive timeout keeps a session another request opened meanwhile", async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          ok: true,
+          setCookie: "TM1SessionId=sess1; Path=/",
+        }),
+      );
+      fetchSpy.mockImplementationOnce(
+        (_url: string, opts: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            opts.signal.addEventListener("abort", () => {
+              reject(new DOMException("The operation aborted.", "AbortError"));
+            });
+          }),
+      );
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse({ ok: true })); // logout sess1
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          ok: true,
+          setCookie: "TM1SessionId=sess2; Path=/",
+        }),
+      );
+
+      const sm = new SessionManager(
+        makeConfig({ requestTimeoutMs: 50 }),
+        mockLogger,
+      );
+      await sm.authenticate();
+      const probe = sm.keepAlive();
+      // A request's 401 rotates the session while the keep-alive hangs.
+      await sm.authenticate("sess1");
+      await probe;
+
+      expect(await sm.ensureSession()).toBe("sess2");
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+    });
+
     it("should GET /api/v1/ActiveSession with session cookie", async () => {
       // First authenticate
       fetchSpy.mockResolvedValueOnce(

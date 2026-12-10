@@ -251,7 +251,8 @@ export class SessionManager {
         this.logger.error(
           "Keep-alive request timed out; clearing session to force re-auth",
         );
-        this.sessionCookie = null;
+        // A request may have logged in again meanwhile; keep that session.
+        if (this.sessionCookie === usedCookie) this.sessionCookie = null;
         return;
       }
       throw err;
