@@ -206,7 +206,7 @@ datasource (562-589).
 - `tm1_import_process_from_git` — Deploy a TM1 process from the tm1-git two-file layout ('{name}.json' + '{name}.ti'), the reverse of tm1_export_process_to_git
 - `tm1_install_pro_bundle` — Install all .pro files from a directory in one call
 - `tm1_search_code` — Regex search across all TI process code (Prolog/Metadata/Data/Epilog)
-- `tm1_upsert_process` — Atomic-style create-or-update for a TI process
+- `tm1_upsert_process` — Create-or-update for a TI process: creates it if missing, then writes the given parts (code, parameters, variables, dataSource, hasSecurityAccess) in one…
 - `tm1_validate_process_refs` — Scan a TI process (live, by name, or from .pro) for cube/dimension references in well-known TI functions (CellGetN/S, CellPutN/S, ViewCreate…
 
 ### views (4)
