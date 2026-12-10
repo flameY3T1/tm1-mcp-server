@@ -147,9 +147,11 @@ export const registerReplaceInWorkbook = defineTool({
     const whole = (body: string) => `^(?:${body})$`;
     // Compiled once per call, before any read: a bad pattern fails fast.
     const steps = replacements.map(({ find, replace }) => {
-      const body = regex ? find : escapeRegex(stripXll(find));
-      const formula = compileUserRegex(body, flags);
-      const text = wholeCell ? compileUserRegex(whole(body), flags) : formula;
+      // Values are matched as typed: only formulas hide the `_xll.` prefix.
+      const body = regex ? find : escapeRegex(find);
+      const formulaBody = regex ? find : escapeRegex(stripXll(find));
+      const formula = compileUserRegex(formulaBody, flags);
+      const text = compileUserRegex(wholeCell ? whole(body) : body, flags);
       return {
         formula: [formula, regex ? replace : stripXll(replace)],
         text: [text, replace],

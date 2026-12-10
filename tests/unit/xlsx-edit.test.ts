@@ -94,6 +94,24 @@ describe("replaceInXlsx", () => {
     );
   });
 
+  it("leaves a PAfE-like call inside a string literal alone", () => {
+    const book = zip({
+      "xl/workbook.xml": `<workbook><sheets><sheet name="Main" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1"><c r="A1"><f>IF(A1,"DBRW(","old")&amp;_xll.DBRW("a""_xll.X(","b")</f></c></row></sheetData></worksheet>`,
+    });
+    const { bytes, changes } = replaceInXlsx(book, (t) =>
+      t.replace(/old/g, () => "new"),
+    );
+    expect(changes[0]?.before).toBe(
+      'IF(A1,"DBRW(","old")&DBRW("a""_xll.X(","b")',
+    );
+    // The reader strips prefixes, so check the stored XML itself.
+    expect(part(bytes, "xl/worksheets/sheet1.xml")).toContain(
+      '<f>IF(A1,"DBRW(","new")&amp;_xll.DBRW("a""_xll.X(","b")</f>',
+    );
+  });
+
   it("returns the input untouched when nothing matches", () => {
     const { bytes, changes } = replaceInXlsx(BOOK, (t) => t);
     expect(changes).toEqual([]);
@@ -105,8 +123,8 @@ type Handler = (
   a: Record<string, unknown>,
 ) => Promise<{ content: Array<{ text: string }> }>;
 
-function tool(existing: string[] = []) {
-  const store = new Map<string, Buffer>([["Rep/Book.xlsm", BOOK]]);
+function tool(existing: string[] = [], book = BOOK) {
+  const store = new Map<string, Buffer>([["Rep/Book.xlsm", book]]);
   for (const n of existing) store.set(n, BOOK);
   const files = {
     getContentBytes: vi.fn(async (n: string) => {
@@ -223,6 +241,26 @@ describe("tm1_replace_in_workbook", () => {
       wholeCell: true,
     });
     expect(out.changes.map((c: { cell: string }) => c.cell)).toEqual(["C3"]);
+  });
+
+  it("matches a literal value as typed, _xll. included", async () => {
+    const book = zip({
+      "xl/workbook.xml": `<workbook><sheets><sheet name="Main" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>DBRW(</t></is></c><c r="B1" t="inlineStr"><is><t>_xll.DBRW(</t></is></c></row></sheetData></worksheet>`,
+    });
+    const { call, store } = tool([], book);
+    const out = await call({
+      replacements: [{ find: "_xll.DBRW(", replace: "x" }],
+      scope: "values",
+      wholeCell: true,
+      dryRun: false,
+      saveAs: "Rep/Lit.xlsm",
+      confirm: "Rep/Lit.xlsm",
+    });
+    expect(out.changes.map((c: { cell: string }) => c.cell)).toEqual(["B1"]);
+    const cells = readXlsx(store.get("Rep/Lit.xlsm")!).cells;
+    expect(cells.map((c) => c.value)).toEqual(["DBRW(", "x"]);
   });
 
   it("replaces a number only as a whole, never digits inside it", async () => {

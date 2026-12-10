@@ -33,8 +33,16 @@ const PAFE_FUNCTIONS =
   "TM1[A-Z0-9_]*|DBRW|DBRA|DBR|DBSS|DBSW|DBSA|DBS|SUBNM|SUBSIZ|ELPAR|ELCOMPN|ELCOMP|ELISANC|ELISCOMP|ELISPAR|ELLEV|ELWEIGHT|ELCOUNT|DIMIX|DIMNM|DIMSIZ|ATTRN|ATTRS|DFRST|DNEXT|DNLEV|DTYPE|VIEW";
 const XLL_RE = /(?<![\w.])_xll\.(?=[A-Za-z_][\w.]*\()/g;
 
+/** Apply `edit` to the formula outside its "…" string literals. */
+const outsideStrings = (formula: string, edit: (code: string) => string) =>
+  formula
+    .split(/("(?:[^"]|"")*")/)
+    .map((s, i) => (i % 2 ? s : edit(s)))
+    .join("");
+
 /** Formula text as Excel shows it: without the stored `_xll.` prefixes. */
-export const stripXll = (formula: string) => formula.replace(XLL_RE, "");
+export const stripXll = (formula: string) =>
+  outsideStrings(formula, (s) => s.replace(XLL_RE, ""));
 
 /**
  * Put `_xll.` back on every PAfE function and on every other function in
@@ -47,14 +55,18 @@ export function addXll(formula: string, alsoXll: Iterable<string>): string {
     `(?<![\\w.])(${[PAFE_FUNCTIONS, ...extra].join("|")})\\(`,
     "gi",
   );
-  return formula.replace(re, (_m, fn: string) => `_xll.${fn}(`);
+  return outsideStrings(formula, (s) =>
+    s.replace(re, (_m, fn: string) => `_xll.${fn}(`),
+  );
 }
 
 /** Names of the functions a stored formula calls with `_xll.`. */
 export const xllNames = (formula: string) =>
-  [...formula.matchAll(/(?<![\w.])_xll\.([A-Za-z_][\w.]*)\(/g)].map(
-    (m) => m[1]!,
-  );
+  [
+    ...formula
+      .replace(/"(?:[^"]|"")*"/g, '""')
+      .matchAll(/(?<![\w.])_xll\.([A-Za-z_][\w.]*)\(/g),
+  ].map((m) => m[1]!);
 
 export interface ZipEntry {
   name: string;
