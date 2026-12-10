@@ -93,9 +93,14 @@ export const registerSearchFileContent = defineTool({
       : new RegExp(escapeRegex(pattern), "i");
     const wantFormulas = scope !== "values";
     const wantValues = scope !== "formulas";
-    const docs = (await tm1Client.files.listDocuments(path, container)).filter(
-      (d) => WORKBOOK_RE.test(d.path),
-    );
+    const all = await tm1Client.files.listDocuments(path, container);
+    const docs = all.filter((d) => WORKBOOK_RE.test(d.path));
+    const skipped = all
+      .filter((d) => /\.xls[b]?$/i.test(d.path))
+      .map((d) => ({
+        file: d.path,
+        reason: "legacy .xls/.xlsb format is not supported",
+      }));
 
     // Each workbook is matched as soon as it is read and then dropped, so at
     // most four are held at once; hits stay in file order.
@@ -113,6 +118,8 @@ export const registerSearchFileContent = defineTool({
             re.test(c.formula) || Object.values(refs).some((v) => re.test(v));
         }
         if (!match) continue;
+        // One past the limit is enough to know the result is truncated.
+        if (hits.length > maxMatches) break;
         hits.push({
           file: doc.path,
           sheet: c.sheet,
@@ -128,7 +135,6 @@ export const registerSearchFileContent = defineTool({
     });
 
     const hits: Hit[] = [];
-    const skipped: Array<{ file: string; reason: string }> = [];
     let filesScanned = 0;
     let truncated = false;
     settled.forEach((r, i) => {
@@ -141,13 +147,15 @@ export const registerSearchFileContent = defineTool({
         truncated = true;
       } else {
         filesScanned++;
-        hits.push(...r.value);
+        for (const h of r.value) {
+          if (hits.length === maxMatches) {
+            truncated = true;
+            break;
+          }
+          hits.push(h);
+        }
       }
     });
-    if (hits.length > maxMatches) {
-      hits.length = maxMatches;
-      truncated = true;
-    }
 
     const payload = { pattern, scope, filesScanned, skipped, truncated, hits };
     const columns = columnsOf<Hit>([

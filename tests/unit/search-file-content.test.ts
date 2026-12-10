@@ -16,12 +16,14 @@ const A = book(
 );
 const B = book(`<c r="A1" t="inlineStr"><is><t>Ostrel</t></is></c>`);
 
-function run(args: Record<string, unknown>, extra = 0) {
-  const reads = { a: vi.fn(async () => A), b: vi.fn(async () => B) };
+function run(args: Record<string, unknown>, extra = 0, a = A) {
+  const reads = { a: vi.fn(async () => a), b: vi.fn(async () => B) };
   const files = {
     listDocuments: vi.fn(async () => [
       { path: "F/a.xlsx", read: reads.a },
       { path: "F/notes.txt", read: vi.fn() },
+      { path: "F/old.xls", read: vi.fn() },
+      { path: "F/bin.XLSB", read: vi.fn() },
       { path: "F/b.xlsm", read: reads.b },
       ...Array.from({ length: extra }, (_, i) => ({
         path: `F/more${i}.xlsx`,
@@ -54,6 +56,10 @@ describe("tm1_search_file_content", () => {
     const { out } = run({});
     const res = await out;
     expect(res).toMatchObject({ filesScanned: 2, truncated: false });
+    expect(res.skipped.map((s: { file: string }) => s.file)).toEqual([
+      "F/old.xls",
+      "F/bin.XLSB",
+    ]);
     expect(
       res.hits.map(
         (h: { file: string; cell: string }) => `${h.file}!${h.cell}`,
@@ -73,5 +79,17 @@ describe("tm1_search_file_content", () => {
     expect(res.truncated).toBe(true);
     expect(res.hits).toHaveLength(1);
     expect(reads.a.mock.calls.length + reads.b.mock.calls.length).toBe(4);
+  });
+
+  it("caps the hits of one large workbook at maxMatches", async () => {
+    const big = book(
+      Array.from(
+        { length: 200_000 },
+        (_, i) => `<c r="A${i + 1}" t="inlineStr"><is><t>Ostrel</t></is></c>`,
+      ).join(""),
+    );
+    const res = await run({ maxMatches: 1 }, 0, big).out;
+    expect(res.truncated).toBe(true);
+    expect(res.hits).toHaveLength(1);
   });
 });
