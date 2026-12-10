@@ -75,9 +75,8 @@ describe.skipIf(!LIVE_ENABLED)("live: process (TI development)", () => {
       processName: PROC_A,
       action: "created",
     });
-    expect(r.json.appliedSteps).toContain("createProcess");
-    expect(r.json.appliedSteps).toContain("updateProcessCode");
-    expect(r.json.appliedSteps).toContain("updateProcessParameters");
+    expect(r.json.appliedSteps).toEqual(["createProcess", "updateProcess"]);
+    expect(r.json.updatedParts).toEqual(["code", "parameters"]);
   });
 
   it("compile_process reports success for PROC_A", async () => {

@@ -77,7 +77,20 @@ describe("tm1_upsert_process", () => {
       variables: [],
       variablesUIData: undefined,
     });
-    expect(out.appliedSteps).toContain("updateProcessVariables");
+    expect(out.appliedSteps).toEqual(["updateProcess"]);
+    expect(out.updatedParts).toEqual(["variables"]);
+  });
+
+  it("with no parts only creates the process, without a PATCH", async () => {
+    const h = harness(registerUpsertProcess, { exists: false });
+    const out = await h.run({ processName: "Load.Sales", mode: "upsert" });
+    expect(h.of("create")).toHaveLength(1);
+    expect(h.of("update")).toHaveLength(0);
+    expect(out).toMatchObject({
+      action: "created",
+      appliedSteps: ["createProcess"],
+      updatedParts: [],
+    });
   });
 
   it("passes variablesUIData through verbatim", async () => {

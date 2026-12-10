@@ -341,7 +341,8 @@ describe("declared output schemas", () => {
     tm1_upsert_process: {
       processName: "Load.Sales",
       action: "updated",
-      appliedSteps: ["compile", "save"],
+      appliedSteps: ["updateProcess", "compileProcess"],
+      updatedParts: ["code"],
     },
     tm1_install_pro_bundle: {
       directory: "bundle/",

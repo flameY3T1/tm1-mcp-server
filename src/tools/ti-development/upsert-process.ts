@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { checkDeployMode } from "./deploy-process.js";
+import { checkDeployMode, deployProcessFile } from "./deploy-process.js";
 import { invalidateCallgraphCache } from "../../lib/callgraph/tm1-adapter.js";
 import {
   dataSourceSchema as sharedDataSourceSchema,
@@ -20,7 +20,7 @@ const dataSourceSchema = sharedDataSourceSchema.strict();
 export const registerUpsertProcess = defineTool({
   name: "tm1_upsert_process",
   description:
-    "Atomic-style create-or-update for a TI process. Bundles createProcess (if missing) + updateProcessCode + updateProcessParameters + updateProcessVariables + updateProcessDataSource into a single MCP call. The parts are written in one PATCH that TM1 applies whole or not at all; only a process this call created can stay behind empty when that write fails.",
+    "Create-or-update for a TI process: creates it if missing, then writes the given parts (code, parameters, variables, dataSource, hasSecurityAccess) in one PATCH that TM1 applies whole or not at all. Only a process this call created can stay behind empty when that write fails.",
   annotations: IDEMPOTENT_WRITE,
   output: UpsertProcessResultSchema,
   input: {
@@ -74,13 +74,7 @@ export const registerUpsertProcess = defineTool({
     },
     tm1Client,
   ) => {
-    const trail: string[] = [];
     const exists = await checkDeployMode(tm1Client, processName, mode);
-
-    if (!exists) {
-      await tm1Client.processes.create(processName);
-      trail.push("createProcess");
-    }
 
     const hasCode =
       prolog !== undefined ||
@@ -102,25 +96,22 @@ export const registerUpsertProcess = defineTool({
         }
       }
     }
-    const steps: string[] = [];
-    if (hasCode) steps.push("updateProcessCode");
-    if (parameters !== undefined) steps.push("updateProcessParameters");
-    if (variables !== undefined || variablesUIData !== undefined)
-      steps.push("updateProcessVariables");
-    if (dataSource !== undefined) steps.push("updateProcessDataSource");
-    if (hasSecurityAccess !== undefined) steps.push("updateSecurityAccess");
-    if (steps.length > 0) {
-      // One PATCH, applied whole or not at all.
-      await tm1Client.processes.update(processName, {
-        code: hasCode ? { prolog, metadata, data, epilog } : undefined,
-        parameters,
-        variables,
-        variablesUIData,
-        dataSource,
-        hasSecurityAccess,
-      });
-      trail.push(...steps);
-    }
+    const update = {
+      code: hasCode ? { prolog, metadata, data, epilog } : undefined,
+      parameters,
+      variables,
+      variablesUIData,
+      dataSource,
+      hasSecurityAccess,
+    };
+    const updatedParts = Object.keys(update).filter(
+      (k) => update[k as keyof typeof update] !== undefined,
+    );
+    await deployProcessFile(tm1Client, processName, exists, update);
+    const trail = [
+      ...(exists ? [] : ["createProcess"]),
+      ...(updatedParts.length > 0 ? ["updateProcess"] : []),
+    ];
 
     // Process body/parameters/datasource may have changed call sites — drop the
     // 60s callgraph TTL so the next analysis sees fresh references instead of stale graph.
@@ -147,6 +138,7 @@ export const registerUpsertProcess = defineTool({
               processName,
               action: exists ? "updated" : "created",
               appliedSteps: trail,
+              updatedParts,
               callgraphEntriesCleared,
               ...(compile !== undefined ? { compile } : {}),
               ...(warning !== undefined ? { warning } : {}),

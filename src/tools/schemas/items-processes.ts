@@ -119,6 +119,7 @@ export const UpsertProcessResultSchema = z
     processName: z.string(),
     action: z.enum(["created", "updated"]),
     appliedSteps: z.array(z.string()),
+    updatedParts: z.array(z.string()),
   })
   .passthrough();
 
