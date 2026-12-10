@@ -421,6 +421,34 @@ describe("ElementService.bulkUpsert — components checked before writing", () =
     expect(msg).toContain("circular components: A > Total > A");
   });
 
+  it(
+    "reads a wide hierarchy's edges in linear time",
+    { timeout: 3000 },
+    async () => {
+      // 60k children under one parent: copying the list per edge took 8 s,
+      // a push takes 0.2 s.
+      const n = 60_000;
+      const leaves = Array.from({ length: n }, (_, i) => `L${i}`);
+      const { svc } = makeService({
+        existing: {
+          A: "Numeric",
+          Total: "Consolidated",
+          ...Object.fromEntries(leaves.map((l) => [l, "Numeric"])),
+        },
+        edges: leaves.map((l) => ["Total", l] as [string, string]),
+      });
+      await expect(
+        svc.bulkUpsert("Dim", "Dim", [
+          {
+            name: "A",
+            type: "Consolidated",
+            components: [{ name: "Total", weight: 1 }],
+          },
+        ]),
+      ).resolves.toBeDefined();
+    },
+  );
+
   it("ignores server edges this call replaces", async () => {
     // Total's old child A is replaced by B, so A over Total is no cycle.
     const { svc } = makeService({

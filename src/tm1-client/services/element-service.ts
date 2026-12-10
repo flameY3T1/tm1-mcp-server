@@ -505,7 +505,10 @@ export class ElementService {
         if (kids.has(p) || (type.has(p) && type.get(p) !== "Consolidated"))
           continue;
         if (!label.has(p)) label.set(p, ParentName);
-        graph.set(p, [...(graph.get(p) ?? []), ComponentName]);
+        // Lists here are never one of `kids`: those parents are skipped above.
+        const list = graph.get(p);
+        if (list) list.push(ComponentName);
+        else graph.set(p, [ComponentName]);
       }
     }
     const state = new Map<string, "open" | "done">();
