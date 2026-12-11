@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters, variables, datasource and the Architect settings in up to five PATCHes, so a failure
   in a later one left the new code next to the old variables. They now send one PATCH, which TM1
   applies whole or rejects whole (measured on 11.8 and 12.5). Only a process the call created can
+- **BREAKING: `tm1_upsert_process` reports the requests it made in `appliedSteps`.** The field listed
+  `updateProcessCode`, `updateProcessParameters`, `updateProcessVariables`,
+  `updateProcessDataSource` and `updateSecurityAccess`, one name per part written. It now holds
+  `createProcess`, `updateProcess` and `compileProcess` as they happen, and the new `updatedParts`
+  names what the update carried: `code`, `parameters`, `variables`, `variablesUIData`,
+  `dataSource`, `hasSecurityAccess`. A client that checked `appliedSteps` for one of the old names
+  reads `updatedParts` instead.
   stay behind empty. A bundle of 107 new processes takes 321 requests instead of 749.
 - **`tm1_upload_file` into the Applications tree no longer walks the path twice.** After creating
   the document it lists the folder once to learn its ID; replacing a document needs no extra request.
@@ -87,6 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are not touched.
 
 ### Fixed
+- **A keep-alive that timed out no longer throws away a fresh session.** When a tool call logged in
+  again while the keep-alive probe was still waiting, the probe's timeout cleared the new session
+  cookie: the session stayed open on the server and the next call logged in once more. Only the
+  cookie the probe checked is cleared now.
 
 - **`tm1_delete_file` refuses a v12 entry it cannot tell from a folder.** It recognises a folder by the
   `@odata.type` in TM1's answer; an answer without it was deleted at once, and a folder with it
