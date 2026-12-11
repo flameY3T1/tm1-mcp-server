@@ -20,8 +20,9 @@ function backupName(path: string, now: Date): string {
 
 const ChangeSchema = z.object({
   sheet: z.string(),
-  cell: z.string(),
-  kind: z.enum(["formula", "value"]),
+  cell: z.string().describe("A1 reference, or the button caption"),
+  kind: z.enum(["formula", "value", "button"]),
+  field: z.string().optional().describe("Action-button setting"),
   before: z.string(),
   after: z.string(),
   note: z.string().optional(),
@@ -35,6 +36,7 @@ export const registerReplaceInWorkbook = defineTool({
     "saveAs writes a new file; without it the original is replaced after a backup copy.",
     "Formulas match as Excel shows them; on write the `_xll.` prefix goes back on PAfE functions and on add-in functions the cell already used.",
     "Numbers are replaced only when `find` matches the whole number.",
+    "Scope 'values' also covers the text settings of PAfE action buttons (server, process, parameters, target workbook).",
     "Macros and untouched parts stay byte-identical; Excel recalculates on open. Defined names, data validation, charts and comments are not changed.",
     "Find the cells first with tm1_search_file_content.",
   ],
@@ -83,14 +85,14 @@ export const registerReplaceInWorkbook = defineTool({
       .optional()
       .default("both")
       .describe(
-        "'formulas': formula text. 'values': constant cell values. Default 'both'.",
+        "'formulas': formula text. 'values': constant cell values and action-button settings. Default 'both'.",
       ),
     wholeCell: z
       .boolean()
       .optional()
       .default(false)
       .describe(
-        "Values only: replace a value only when `find` is the whole cell (so 1000 does not hit 10000).",
+        "Values only: replace a value or button setting only when `find` is all of it (so 1000 does not hit 10000).",
       ),
     saveAs: z
       .string()

@@ -1,12 +1,13 @@
 import { crc32, deflateRawSync } from "node:zlib";
 
 /** Minimal ZIP writer: every entry deflated except the first (stored), to cover both methods. */
-export function zip(files: Record<string, string>): Buffer {
+export function zip(files: Record<string, string | Buffer>): Buffer {
   const locals: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
   Object.entries(files).forEach(([name, content], i) => {
-    const raw = Buffer.from(content, "utf8");
+    const raw =
+      typeof content === "string" ? Buffer.from(content, "utf8") : content;
     const method = i === 0 ? 0 : 8;
     const data = method === 0 ? raw : deflateRawSync(raw);
     const n = Buffer.from(name, "utf8");

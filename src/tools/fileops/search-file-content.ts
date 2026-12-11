@@ -15,7 +15,11 @@ import { CONTAINER_SCHEMA } from "./container.js";
 const HitSchema = z.object({
   file: z.string(),
   sheet: z.string(),
-  cell: z.string(),
+  cell: z.string().describe("A1 reference, or the button caption"),
+  field: z
+    .string()
+    .nullable()
+    .describe("PAfE action-button setting, e.g. TiAction.ServerName"),
   range: z.string().nullable().describe("Range a copied formula covers"),
   formula: z.string().nullable(),
   value: z.string().nullable().describe("Cached at last save"),
@@ -34,7 +38,8 @@ export const registerSearchFileContent = defineTool({
     "Search the cell formulas and values of the Excel workbooks (.xlsx/.xlsm) on the TM1 server and return only the matching cells.",
     "Walks the folder recursively and reads each workbook in server memory; nothing passes through the conversation.",
     "Formulas read as Excel shows them, without `_xll.`. For a formula hit, `refs` holds the cached values of the cells and names it refers to, so DBRW($B$1,…) also matches when $B$1 holds the text.",
-    "Values are those cached at the last save. .xls/.xlsb and encrypted workbooks are listed under `skipped`.",
+    "Values are those cached at the last save. Scope 'values' also covers the settings of PAfE action buttons (server, process, target workbook): such a hit names the button in `cell` and the setting in `field`.",
+    ".xls/.xlsb and encrypted workbooks are listed under `skipped`.",
   ],
   annotations: READ_ONLY,
   output: {
@@ -67,7 +72,7 @@ export const registerSearchFileContent = defineTool({
       .optional()
       .default("both")
       .describe(
-        "'formulas': formula text and the values it refers to. 'values': cached cell values. Default 'both'.",
+        "'formulas': formula text and the values it refers to. 'values': cached cell values and action-button settings. Default 'both'.",
       ),
     path: z
       .string()
@@ -124,10 +129,25 @@ export const registerSearchFileContent = defineTool({
           file: doc.path,
           sheet: c.sheet,
           cell: c.ref,
+          field: null,
           range: c.range ?? null,
           formula: c.formula,
           value: c.value,
           refs,
+        });
+      }
+      for (const b of wantValues ? wb.buttons : []) {
+        if (hits.length > maxMatches) break;
+        if (!re.test(b.value)) continue;
+        hits.push({
+          file: doc.path,
+          sheet: b.sheet,
+          cell: b.button,
+          field: b.field,
+          range: null,
+          formula: null,
+          value: b.value,
+          refs: {},
         });
       }
       found += hits.length;
@@ -162,6 +182,7 @@ export const registerSearchFileContent = defineTool({
       "file",
       "sheet",
       { header: "cell", get: (h) => h.range ?? h.cell },
+      { header: "field", get: (h) => h.field ?? "" },
       { header: "formula", get: (h) => (h.formula ? `=${h.formula}` : "") },
       { header: "value", get: (h) => h.value ?? "" },
       {

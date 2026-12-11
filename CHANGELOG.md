@@ -76,6 +76,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the changed sheets and the shared-string table are rewritten. Every
   other part of the file, macros included, stays byte for byte, and Excel recalculates on open. The
   upload is read back and compared by SHA-256. Defined names, data validation, charts and comments
+- **Both workbook tools also reach the settings of PAfE action buttons.** PAfE keeps them outside
+  the cells, as a JSON list per sheet (`TM1Actions`), so a server name, process, parameter or target
+  workbook set on a button was invisible to a cell search. With `scope` `values` or `both`,
+  `tm1_search_file_content` now returns each matching setting with the button's caption in `cell`
+  and the setting in the new `field` (for example `TiAction.ServerName`), and
+  `tm1_replace_in_workbook` replaces it, reported as `kind: "button"`. Only the button list is
+  rewritten, in PAfE's own encoding; the IDs the button shapes call are never changed, and a list
+  the tool could not write back unchanged is refused rather than reformatted.
   are not touched.
 
 ### Fixed

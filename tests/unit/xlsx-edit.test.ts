@@ -309,3 +309,127 @@ describe("tm1_replace_in_workbook", () => {
     expect(files.upload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("PAfE action buttons", () => {
+  // PAfE writes the list as UTF-16LE, .NET style: "/" escaped as "\/".
+  const JSON_TEXT =
+    '[{"Key":"k1","Value":{"Appearance":{"__type":"Appearance:#M","Caption":"Öffnen"},' +
+    '"Connection":{"Datasource":"https:\\/\\/pax.example.test","Server":""},"ID":"k1","Name":"TM1Button_k1",' +
+    '"NavigationAction":{"TargetWorkbookName":"Velt\\\\Plan.xlsm","MappingLiterals":[]},' +
+    '"TiAction":{"ParameterLiterals":[{"Name":"pYear","Value":"Velt"}],"ProcessName":null,"ServerName":"Velt","ProcessRecalc":1},"Version":"4"}}]';
+  const buttonBook = (json: string, bom = false) =>
+    zip({
+      "xl/workbook.xml": `<workbook><sheets><sheet name="Main" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="1"/></workbook>`,
+      "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><customProperties><customPr name="TM1Actions" r:id="rIdP"/></customProperties></worksheet>`,
+      "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships><Relationship Id="rIdP" Target="../customProperty1.bin"/></Relationships>`,
+      "xl/customProperty1.bin": Buffer.concat([
+        Buffer.from(bom ? [0xff, 0xfe] : []),
+        Buffer.from(json, "utf16le"),
+      ]),
+    });
+  const buttonPart = (buf: Buffer) => {
+    const e = listZip(buf).entries.find(
+      (x) => x.name === "xl/customProperty1.bin",
+    )!;
+    return entryBytes(buf, e)!;
+  };
+
+  it("lists every text setting, without type markers and IDs", () => {
+    expect(readXlsx(buttonBook(JSON_TEXT)).buttons).toEqual([
+      {
+        sheet: "Main",
+        button: "Öffnen",
+        field: "Appearance.Caption",
+        value: "Öffnen",
+      },
+      {
+        sheet: "Main",
+        button: "Öffnen",
+        field: "Connection.Datasource",
+        value: "https://pax.example.test",
+      },
+      {
+        sheet: "Main",
+        button: "Öffnen",
+        field: "Connection.Server",
+        value: "",
+      },
+      {
+        sheet: "Main",
+        button: "Öffnen",
+        field: "NavigationAction.TargetWorkbookName",
+        value: "Velt\\Plan.xlsm",
+      },
+      {
+        sheet: "Main",
+        button: "Öffnen",
+        field: "TiAction.ParameterLiterals[0].Name",
+        value: "pYear",
+      },
+      {
+        sheet: "Main",
+        button: "Öffnen",
+        field: "TiAction.ParameterLiterals[0].Value",
+        value: "Velt",
+      },
+      {
+        sheet: "Main",
+        button: "Öffnen",
+        field: "TiAction.ServerName",
+        value: "Velt",
+      },
+    ]);
+  });
+
+  it("rewrites only the changed settings, byte for byte in PAfE's encoding", () => {
+    for (const bom of [false, true]) {
+      const book = buttonBook(JSON_TEXT, bom);
+      const { bytes, changes } = replaceInXlsx(book, (t, kind) =>
+        kind === "text" && t === "Velt" ? "Quillon" : t,
+      );
+      expect(changes).toEqual([
+        {
+          sheet: "Main",
+          cell: "Öffnen",
+          kind: "button",
+          field: "TiAction.ParameterLiterals[0].Value",
+          before: "Velt",
+          after: "Quillon",
+        },
+        {
+          sheet: "Main",
+          cell: "Öffnen",
+          kind: "button",
+          field: "TiAction.ServerName",
+          before: "Velt",
+          after: "Quillon",
+        },
+      ]);
+      const expected = JSON_TEXT.replace(
+        '"Value":"Velt"',
+        '"Value":"Quillon"',
+      ).replace('"ServerName":"Velt"', '"ServerName":"Quillon"');
+      expect(buttonPart(bytes)).toEqual(
+        Buffer.concat([
+          Buffer.from(bom ? [0xff, 0xfe] : []),
+          Buffer.from(expected, "utf16le"),
+        ]),
+      );
+      // No cell changed: no recalculation forced, sheet copied verbatim.
+      expect(raw(bytes, "xl/workbook.xml")).toEqual(
+        raw(book, "xl/workbook.xml"),
+      );
+      expect(raw(bytes, "xl/worksheets/sheet1.xml")).toEqual(
+        raw(book, "xl/worksheets/sheet1.xml"),
+      );
+    }
+  });
+
+  it("refuses a button list it would not reproduce unchanged", () => {
+    const spaced = JSON_TEXT.replace('"Key":"k1"', '"Key": "k1"');
+    expect(() =>
+      replaceInXlsx(buttonBook(spaced), (t) => t.replace("Velt", "Quillon")),
+    ).toThrow(/cannot rewrite safely/);
+  });
+});

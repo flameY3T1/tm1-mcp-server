@@ -11,6 +11,7 @@
 // Excel stores add-in functions with an `_xll.` prefix it never shows. Formula
 // text is handed out without it, the way Excel displays it, and xlsx-edit puts
 // it back on write — so callers and users only ever see `DBRW(…)`.
+import { posix } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { escapeRegex } from "./safe-regex.js";
 
@@ -190,11 +191,12 @@ export function entryBytes(buf: Buffer, e: ZipEntry): Buffer | undefined {
 export function openParts(buf: Buffer) {
   const zip = listZip(buf);
   const byName = new Map(zip.entries.map((e) => [e.name, e]));
-  const read = (name: string): string | undefined => {
+  const bytes = (name: string): Buffer | undefined => {
     const e = byName.get(name);
-    return e && entryBytes(buf, e)?.toString("utf8");
+    return e && entryBytes(buf, e);
   };
-  return { ...zip, read };
+  const read = (name: string) => bytes(name)?.toString("utf8");
+  return { ...zip, read, bytes };
 }
 
 export function decodeXml(s: string): string {
@@ -256,6 +258,13 @@ export interface XlsxWorkbook {
   names: Map<string, string>;
   /** Cached value of a cell (sheet name case-insensitive, ref without "$"). */
   value: (sheet: string, ref: string) => string | null | undefined;
+  /** Every text setting of the sheets' PAfE action buttons. */
+  buttons: Array<{
+    sheet: string;
+    button: string;
+    field: string;
+    value: string;
+  }>;
 }
 
 /** Worksheet names and the ZIP part each lives in, in workbook order. */
@@ -279,8 +288,94 @@ export function sheetParts(
   return sheets;
 }
 
+/**
+ * The PAfE action buttons of one sheet. PAfE keeps their settings as a JSON
+ * list in the part the sheet's <customPr name="TM1Actions"> points at, in
+ * UTF-16LE (with or without a BOM); the shapes only call ExecuteAction_<Key>.
+ */
+export interface ButtonPart {
+  part: string;
+  raw: Buffer;
+  bom: boolean;
+  buttons: Array<{ Key: string; Value: unknown }>;
+}
+
+export function sheetButtons(
+  part: string,
+  sheetXml: string,
+  bytes: (name: string) => Buffer | undefined,
+): ButtonPart | undefined {
+  const pr = /<customPr\b[^>]*\bname="TM1Actions"[^>]*>/.exec(sheetXml);
+  if (!pr) return undefined;
+  const dir = part.slice(0, part.lastIndexOf("/") + 1);
+  const rels = bytes(`${dir}_rels/${part.slice(dir.length)}.rels`);
+  const id = attr(pr[0], "r:id");
+  const rel = [
+    ...(rels?.toString("utf8") ?? "").matchAll(/<Relationship\b[^>]*>/g),
+  ].find((m) => attr(m[0], "Id") === id);
+  const target = rel && attr(rel[0], "Target");
+  if (!target) return undefined;
+  const at = target.startsWith("/")
+    ? target.slice(1)
+    : posix.normalize(dir + target);
+  const raw = bytes(at);
+  if (!raw) return undefined;
+  const bom = raw[0] === 0xff && raw[1] === 0xfe;
+  try {
+    const buttons: unknown = JSON.parse(
+      raw.subarray(bom ? 2 : 0).toString("utf16le"),
+    );
+    return Array.isArray(buttons)
+      ? { part: at, raw, bom, buttons: buttons as ButtonPart["buttons"] }
+      : undefined;
+  } catch {
+    return undefined; // not the JSON list PAfE writes: left alone
+  }
+}
+
+/** Top-level button settings never offered: the IDs the shapes call, and the format version. */
+const BUTTON_IDS = new Set(["ID", "Name", "Version"]);
+
+/**
+ * Copy of a button's settings with `edit` applied to every text setting,
+ * addressed by its path ("TiAction.ServerName"); the reader returns the text
+ * unchanged and only collects it.
+ */
+export function mapButtonText(
+  node: unknown,
+  edit: (path: string, text: string) => string,
+  path = "",
+): unknown {
+  if (typeof node === "string") return edit(path, node);
+  if (Array.isArray(node))
+    return node.map((v, i) => mapButtonText(v, edit, `${path}[${i}]`));
+  if (node === null || typeof node !== "object") return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([k, v]) => [
+      k,
+      k === "__type" || (path === "" && BUTTON_IDS.has(k))
+        ? v
+        : mapButtonText(v, edit, path ? `${path}.${k}` : k),
+    ]),
+  );
+}
+
+/** What a user calls the button: its caption, else its key. */
+export const buttonLabel = (b: ButtonPart["buttons"][number]): string => {
+  const caption = (b.Value as { Appearance?: { Caption?: unknown } })
+    ?.Appearance?.Caption;
+  return typeof caption === "string" && caption !== "" ? caption : b.Key;
+};
+
+/** The button list as PAfE writes it: .NET escapes "/" as "\/". */
+export const encodeButtons = (p: ButtonPart, buttons: unknown): Buffer =>
+  Buffer.concat([
+    Buffer.from(p.bom ? [0xff, 0xfe] : []),
+    Buffer.from(JSON.stringify(buttons).replace(/\//g, "\\/"), "utf16le"),
+  ]);
+
 export function readXlsx(buf: Buffer): XlsxWorkbook {
-  const { read: text } = openParts(buf);
+  const { read: text, bytes } = openParts(buf);
   const workbook = text("xl/workbook.xml");
   if (workbook === undefined)
     throw new XlsxError("no xl/workbook.xml in archive");
@@ -306,9 +401,17 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
   }
 
   const cells: XlsxCell[] = [];
+  const buttons: XlsxWorkbook["buttons"] = [];
   for (const { name: sheet, part } of sheets) {
     const xml = text(part);
     if (xml === undefined) continue;
+    for (const b of sheetButtons(part, xml, bytes)?.buttons ?? []) {
+      const button = buttonLabel(b);
+      mapButtonText(b.Value, (field, value) => {
+        buttons.push({ sheet, button, field, value });
+        return value;
+      });
+    }
     for (const m of xml.matchAll(CELL_RE)) {
       const { body, ref, type, f, v } = cellParts(m[1]!, m[2]);
       if (ref === undefined) continue;
@@ -341,7 +444,7 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
   }
   const value = (sheet: string, ref: string) =>
     bySheet.get(sheet.toLowerCase())?.get(ref);
-  return { cells, names, value };
+  return { cells, names, value, buttons };
 }
 
 // Cell references in a formula: optional sheet prefix, then $A$1-style.

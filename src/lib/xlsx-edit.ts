@@ -7,6 +7,10 @@
 // caches — is copied byte for byte, headers included. The VBA signature
 // covers only the VBA project, so an .xlsm keeps it.
 //
+// PAfE action buttons are not cells, but their settings (server, process,
+// target workbook) are text a user wants to replace too: the button part of a
+// sheet is rewritten when one of them changes.
+//
 // Not touched: defined names, data validation, conditional formats, charts,
 // comments. Those hold text too, but they are not cells.
 import { crc32, deflateRawSync } from "node:zlib";
@@ -15,11 +19,15 @@ import {
   SI_RE,
   XlsxError,
   addXll,
+  buttonLabel,
   cellParts,
   decodeXml,
+  encodeButtons,
+  mapButtonText,
   openParts,
   runText,
   sharedStringParts,
+  sheetButtons,
   sheetParts,
   stripXll,
   xllNames,
@@ -28,8 +36,11 @@ import {
 
 export interface CellChange {
   sheet: string;
+  /** A1 reference, or the button's caption for kind "button". */
   cell: string;
-  kind: "formula" | "value";
+  kind: "formula" | "value" | "button";
+  /** The button setting, e.g. "TiAction.ServerName". */
+  field?: string;
   before: string;
   after: string;
   /** Set when the edit lost something besides the replaced text. */
@@ -64,11 +75,11 @@ export function replaceInXlsx(
   buf: Buffer,
   replace: Replacer,
 ): { bytes: Buffer; changes: CellChange[] } {
-  const { entries, eocd, read } = openParts(buf);
+  const { entries, eocd, read, bytes } = openParts(buf);
   const workbook = read("xl/workbook.xml");
   if (workbook === undefined)
     throw new XlsxError("no xl/workbook.xml in archive");
-  const updated = new Map<string, string>();
+  const updated = new Map<string, string | Buffer>();
   // Every String.replace below takes a function: formulas are full of "$",
   // which a replacement string would read as a pattern ("$&", "$'").
 
@@ -154,6 +165,36 @@ export function replaceInXlsx(
       return `<c${newHead}>${body.replace(v.match, () => `<is>${textElement(after)}</is>`)}</c>`;
     });
     if (touched) updated.set(part, next);
+
+    const bp = sheetButtons(part, xml, bytes);
+    if (!bp) continue;
+    let buttonsTouched = false;
+    const buttons = bp.buttons.map((b) => ({
+      ...b,
+      Value: mapButtonText(b.Value, (field, before) => {
+        const after = replace(before, "text");
+        if (after !== before) {
+          buttonsTouched = true;
+          changes.push({
+            sheet,
+            cell: buttonLabel(b),
+            kind: "button",
+            field,
+            before,
+            after,
+          });
+        }
+        return after;
+      }),
+    }));
+    if (!buttonsTouched) continue;
+    // Rewriting must not change what was not replaced: refuse a list this
+    // encoder would not reproduce byte for byte.
+    if (!encodeButtons(bp, bp.buttons).equals(bp.raw))
+      throw new XlsxError(
+        `the action buttons on sheet '${sheet}' are stored in a form this tool cannot rewrite safely`,
+      );
+    updated.set(bp.part, encodeButtons(bp, buttons));
   }
 
   if (sstXml !== undefined && sstHit.size > 0) {
@@ -167,7 +208,9 @@ export function replaceInXlsx(
     );
   }
   if (updated.size === 0) return { bytes: buf, changes };
-  updated.set("xl/workbook.xml", withFullCalcOnLoad(workbook));
+  // Button settings hold no cached results; only a cell edit needs a recalc.
+  if (changes.some((c) => c.kind !== "button"))
+    updated.set("xl/workbook.xml", withFullCalcOnLoad(workbook));
   return { bytes: rewriteZip(buf, entries, eocd, updated), changes };
 }
 
@@ -201,7 +244,7 @@ function rewriteZip(
   buf: Buffer,
   entries: ZipEntry[],
   eocd: number,
-  updated: Map<string, string>,
+  updated: Map<string, string | Buffer>,
 ): Buffer {
   const parts: Buffer[] = [];
   const central: Buffer[] = [];
@@ -217,7 +260,7 @@ function rewriteZip(
       cd.writeUInt32LE(offset, 42);
       offset += end - e.local;
     } else {
-      const raw = Buffer.from(text, "utf8");
+      const raw = typeof text === "string" ? Buffer.from(text, "utf8") : text;
       const data = deflateRawSync(raw);
       const crc = crc32(raw);
       const name = buf.subarray(
