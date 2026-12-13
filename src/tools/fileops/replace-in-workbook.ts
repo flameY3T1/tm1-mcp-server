@@ -141,6 +141,14 @@ export const registerReplaceInWorkbook = defineTool({
         });
       }
     }
+    // The bytes keep their package type, and Excel refuses an .xlsm package named .xlsx.
+    const ext = (n: string) => n.slice(-5).toLowerCase();
+    if (ext(target) !== ext(fileName)) {
+      throw new TM1Error({
+        code: TM1ErrorCode.VALIDATION_ERROR,
+        message: `saveAs '${target}' must keep the extension of '${fileName}'`,
+      });
+    }
     // The confirm check comes before any read, so a write call never runs on a
     // mistyped target.
     if (!dryRun) requireConfirm(confirm ?? "", target, "file");

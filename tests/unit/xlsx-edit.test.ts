@@ -215,6 +215,14 @@ describe("tm1_replace_in_workbook", () => {
     ).rejects.toThrow(/already exists/);
   });
 
+  it("refuses a saveAs that changes the extension", async () => {
+    const { call, files } = tool();
+    await expect(call({ ...swap, saveAs: "Rep/New.xlsx" })).rejects.toThrow(
+      /must keep the extension/,
+    );
+    expect(files.getContentBytes).not.toHaveBeenCalled();
+  });
+
   it("replaces the original after uploading a backup of it", async () => {
     const { call, store } = tool();
     const out = await call({

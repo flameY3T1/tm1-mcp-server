@@ -279,6 +279,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tm1_replace_in_workbook` refuses a `saveAs` with another extension.** The bytes keep their package
+  type, so a macro workbook saved as `.xlsx` would not open in Excel.
 - **`tm1_search_elements` finds String attributes named in any spelling.** An attribute in
   `attributes` had to match the stored name exactly, so `city` skipped `City` without a word. Names
   now match as TM1 matches them, ignoring case and spaces.
