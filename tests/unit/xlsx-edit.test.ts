@@ -119,6 +119,64 @@ describe("replaceInXlsx", () => {
   });
 });
 
+describe("Excel table headers", () => {
+  const TABLE_BOOK = zip({
+    "xl/workbook.xml": `<workbook><sheets><sheet name="Main" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="Pick">Sales[Qty]</definedName></definedNames></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+    "xl/sharedStrings.xml": `<sst><si><t>Region</t></si><si><t>Amount</t></si><si><t>Qty</t></si><si><t>North</t></si></sst>`,
+    "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>`,
+    "xl/tables/table1.xml": `<table id="1" name="Sales" displayName="Sales" ref="A1:C2"><autoFilter ref="A1:C2"/><tableColumns count="3"><tableColumn id="1" name="Region"/><tableColumn id="2" name="Amount"/><tableColumn id="3" name="Qty"/></tableColumns></table>`,
+    "xl/worksheets/sheet1.xml": `<worksheet><sheetData>
+      <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="E1"><f>COUNTA(Sales[Region])</f><v>1</v></c></row>
+      <row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2"><v>5</v></c><c r="C2"><v>1</v></c></row>
+    </sheetData></worksheet>`,
+  });
+  const valuesOnly = (find: string, to: string) => (t: string, kind: string) =>
+    kind === "formula" ? t : t.split(find).join(to);
+  const everywhere = (find: string, to: string) => (t: string) =>
+    t.split(find).join(to);
+
+  it("renames the table column with its header cell", () => {
+    const { bytes } = replaceInXlsx(TABLE_BOOK, valuesOnly("Amount", "Betrag"));
+    expect(part(bytes, "xl/tables/table1.xml")).toContain(
+      '<tableColumn id="2" name="Betrag"/>',
+    );
+  });
+
+  it("leaves the table part alone when only a data cell changes", () => {
+    const { bytes } = replaceInXlsx(TABLE_BOOK, valuesOnly("North", "Nord"));
+    expect(raw(bytes, "xl/tables/table1.xml")).toEqual(
+      raw(TABLE_BOOK, "xl/tables/table1.xml"),
+    );
+  });
+
+  it("refuses a header rename a formula or defined name still refers to", () => {
+    expect(() =>
+      replaceInXlsx(TABLE_BOOK, valuesOnly("Region", "Area")),
+    ).toThrow(/\[Region\].*#REF!/);
+    expect(() => replaceInXlsx(TABLE_BOOK, everywhere("Qty", "Menge"))).toThrow(
+      /\[Qty\]/,
+    );
+  });
+
+  it("renames when the formulas are replaced too", () => {
+    const { bytes } = replaceInXlsx(TABLE_BOOK, everywhere("Region", "Area"));
+    expect(part(bytes, "xl/tables/table1.xml")).toContain('name="Area"');
+    expect(part(bytes, "xl/worksheets/sheet1.xml")).toContain(
+      "COUNTA(Sales[Area])",
+    );
+  });
+
+  it("refuses an empty or duplicate column name", () => {
+    expect(() => replaceInXlsx(TABLE_BOOK, valuesOnly("Amount", ""))).toThrow(
+      /empty the header/,
+    );
+    expect(() =>
+      replaceInXlsx(TABLE_BOOK, valuesOnly("Amount", "QTY")),
+    ).toThrow(/same header/);
+  });
+});
+
 type Handler = (
   a: Record<string, unknown>,
 ) => Promise<{ content: Array<{ text: string }> }>;

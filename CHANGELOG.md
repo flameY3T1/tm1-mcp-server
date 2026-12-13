@@ -95,6 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tm1_replace_in_workbook` keeps Excel tables openable.** Replacing the text of a table's header
+  cell left the column name in the table definition unchanged, and Excel then refused to open the
+  workbook. The table column is now renamed with its header. A rename that a formula or defined
+  name would still refer to under the old name, and that would therefore turn into `#REF!`, is
+  refused; so is an empty or duplicate column name.
 - **`tm1_write_cells` recognises a consolidated coordinate in any spelling.** The pre-check asked TM1
   for consolidations with `Name eq`, which compares exactly, while TM1 resolves a cell address without
   case and spaces: `personnelcost` passed the check and the write went out. The check now compares
