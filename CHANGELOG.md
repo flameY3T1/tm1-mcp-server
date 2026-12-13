@@ -95,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tm1_write_cells` recognises a consolidated coordinate in any spelling.** The pre-check asked TM1
+  for consolidations with `Name eq`, which compares exactly, while TM1 resolves a cell address without
+  case and spaces: `personnelcost` passed the check and the write went out. The check now compares
+  the way TM1 does (measured on 11.8 and 12.5, no slower).
 - **`tm1_replace_in_workbook` refuses a `saveAs` with another extension.** The bytes keep their package
   type, so a macro workbook saved as `.xlsx` would not open in Excel.
 - **`tm1_search_elements` finds String attributes named in any spelling.** An attribute in

@@ -10,6 +10,7 @@ import { registerWriteCells } from "../../src/tools/celldata/write-cells.js";
 import { ElementService } from "../../src/tm1-client/services/element-service.js";
 import { TM1Error, TM1ErrorCode } from "../../src/types.js";
 import type { TM1Client } from "../../src/tm1-client.js";
+import { tm1NameKey } from "../../src/lib/tm1-name.js";
 
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
 
@@ -60,12 +61,16 @@ function makeClient(
       /\$filter=([^&]*)/.exec(query)?.[1] ?? "",
     );
     expect(filter.startsWith("Type eq 3 and (")).toBe(true);
-    const asked = [...filter.matchAll(/Name eq '((?:[^']|'')*)'/g)].map((x) =>
-      x[1].replace(/''/g, "'"),
-    );
+    const asked = [
+      ...filter.matchAll(
+        /replace\(tolower\(Name\),' ',''\) eq '((?:[^']|'')*)'/g,
+      ),
+    ].map((x) => x[1].replace(/''/g, "'"));
     const known = consolidated[`${dim}/${hier}`] ?? [];
     return {
-      value: asked.filter((n) => known.includes(n)).map((n) => ({ Name: n })),
+      value: known
+        .filter((n) => asked.includes(tm1NameKey(n)))
+        .map((n) => ({ Name: n })),
     };
   };
   type Ctor = ConstructorParameters<typeof ElementService>;
@@ -105,6 +110,21 @@ describe("tm1_write_cells consolidated guard", () => {
         confirm: "Sales",
       }),
     ).rejects.toThrow(/Region:Europe/);
+    expect(writeCells).not.toHaveBeenCalled();
+  });
+
+  it("catches a consolidation spelled in another case or spacing", async () => {
+    const { client, writeCells } = makeClient({
+      "Region/Region": ["North Europe"],
+    });
+    await expect(
+      handlerFor(client)({
+        cubeName: "Sales",
+        dimensions: ["Region", "Month"],
+        cells: [CELL(["northEUROPE", "Jan"])],
+        confirm: "Sales",
+      }),
+    ).rejects.toThrow(/Region:North Europe/);
     expect(writeCells).not.toHaveBeenCalled();
   });
 
