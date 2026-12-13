@@ -864,7 +864,8 @@ export class ElementService {
       .filter(
         (a) =>
           a.type === "Alias" ||
-          (a.type === "String" && stringAttributes.includes(a.name)),
+          (a.type === "String" &&
+            stringAttributes.some((s) => tm1NameEquals(s, a.name))),
       )
       .map((a) => a.name);
     const term = searchTerm.toLowerCase();

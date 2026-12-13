@@ -279,6 +279,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tm1_search_elements` finds String attributes named in any spelling.** An attribute in
+  `attributes` had to match the stored name exactly, so `city` skipped `City` without a word. Names
+  now match as TM1 matches them, ignoring case and spaces.
 - **A process datasource read back with `tm1_get_process` no longer overwrites the stored ODBC
   password.** The read masks the password as `***`, and the tool invites feeding the result back into
   `tm1_upsert_process`; that write stored the mask as the new password. A password equal to the mask

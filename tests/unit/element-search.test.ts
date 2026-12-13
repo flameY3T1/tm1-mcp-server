@@ -148,6 +148,24 @@ describe("ElementService.searchElements", () => {
     expect(mdx).not.toContain("Site");
   });
 
+  it("matches a named String attribute regardless of case and spaces", async () => {
+    fetchSpy.mockResolvedValueOnce(
+      mockResponse({ value: [{ Name: "Site Code", Type: "String" }] }),
+    );
+    fetchSpy.mockResolvedValueOnce(
+      mockResponse({ Cardinality: 0, Tuples: [] }),
+    );
+    await client.elements.searchElements("Region", "Region", "x", 10, [
+      "sitecode",
+    ]);
+    const mdx = (
+      JSON.parse(
+        String((fetchSpy.mock.calls[1][1] as { body: string }).body),
+      ) as { MDX: string }
+    ).MDX;
+    expect(mdx).toContain('Properties("Site Code")');
+  });
+
   it("names the attribute that matched", async () => {
     fetchSpy.mockResolvedValueOnce(
       mockResponse({ value: [{ Name: "Site", Type: "String" }] }),
