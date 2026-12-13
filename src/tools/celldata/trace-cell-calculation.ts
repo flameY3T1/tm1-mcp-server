@@ -9,6 +9,7 @@ export const registerTraceCellCalculation = defineTool({
   description: [
     "Trace how a cell value is calculated: recursive component tree with type (Consolidation/Rule/Simple), status, value and the rule statements involved — answers 'why is this cell X / empty?'.",
     "maxDepth/maxComponents cut the tree; truncated=true marks cut branches (re-run from that tuple to drill deeper).",
+    "A consolidation lists its leaves without weights (TM1 returns none), so their sum can differ from its value; tm1_get_hierarchy shows the weights.",
     "Elements in cube dimension order (tm1_list_cubes); see `elements` for alternate hierarchies.",
     "Related: tm1_check_feeders / tm1_trace_feeders for feeder issues, tm1_get_cube_rules for the full rules.",
   ],
