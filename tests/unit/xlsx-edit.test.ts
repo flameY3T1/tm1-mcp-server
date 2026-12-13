@@ -150,13 +150,30 @@ describe("Excel table headers", () => {
     );
   });
 
-  it("refuses a header rename a formula or defined name still refers to", () => {
-    expect(() =>
-      replaceInXlsx(TABLE_BOOK, valuesOnly("Region", "Area")),
-    ).toThrow(/\[Region\].*#REF!/);
-    expect(() => replaceInXlsx(TABLE_BOOK, everywhere("Qty", "Menge"))).toThrow(
-      /\[Qty\]/,
+  it("rewrites formulas and defined names that refer to a renamed column", () => {
+    const { bytes, changes } = replaceInXlsx(
+      TABLE_BOOK,
+      valuesOnly("Region", "Area"),
     );
+    expect(part(bytes, "xl/worksheets/sheet1.xml")).toContain(
+      "COUNTA(Sales[Area])",
+    );
+    expect(changes).toContainEqual({
+      sheet: "Main",
+      cell: "E1",
+      kind: "formula",
+      before: "COUNTA(Sales[Region])",
+      after: "COUNTA(Sales[Area])",
+      note: "follows the renamed table column",
+    });
+    const named = replaceInXlsx(TABLE_BOOK, valuesOnly("Qty", "Menge"));
+    expect(part(named.bytes, "xl/workbook.xml")).toContain(
+      '<definedName name="Pick">Sales[Menge]</definedName>',
+    );
+    expect(named.changes.map((c) => `${c.sheet}:${c.cell}`)).toEqual([
+      "Main:C1",
+      "(workbook):Pick",
+    ]);
   });
 
   it("renames when the formulas are replaced too", () => {

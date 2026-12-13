@@ -38,7 +38,7 @@ export const registerReplaceInWorkbook = defineTool({
     "Numbers are replaced only when `find` matches the whole number.",
     "Scope 'values' also covers the text settings of PAfE action buttons (server, process, parameters, target workbook).",
     "Macros and untouched parts stay byte-identical; Excel recalculates on open. Defined names, data validation, charts and comments are not changed.",
-    "A changed Excel-table header renames its table column; the call is refused if a formula would still name the old column.",
+    "A changed Excel-table header renames its table column, and every structured reference to it (Table[Column]) follows, as in Excel; those formulas are listed too.",
     "Find the cells first with tm1_search_file_content.",
   ],
   annotations: DESTRUCTIVE,

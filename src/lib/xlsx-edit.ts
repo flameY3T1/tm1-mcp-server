@@ -11,8 +11,9 @@
 // target workbook) are text a user wants to replace too: the button part of a
 // sheet is rewritten when one of them changes.
 //
-// A changed header cell of an Excel table renames the table column with it;
-// Excel will not open the file otherwise.
+// A changed header cell of an Excel table renames the table column with it,
+// and every structured reference to it follows; Excel will not open the file
+// otherwise.
 //
 // Not touched: defined names, data validation, conditional formats, charts,
 // comments. Those hold text too, but they are not cells.
@@ -38,6 +39,7 @@ import {
   xllNames,
   type ZipEntry,
 } from "./xlsx-scan.js";
+import { renameStructuredRefs, type ColumnRename } from "./xlsx-table-refs.js";
 
 export interface CellChange {
   sheet: string;
@@ -105,8 +107,10 @@ export function replaceInXlsx(
 
   const changes: CellChange[] = [];
   const renamed: ColumnRename[] = [];
-  const sheets = sheetParts(workbook, read("xl/_rels/workbook.xml.rels"));
-  for (const { name: sheet, part } of sheets) {
+  const sheets = sheetParts(workbook, read("xl/_rels/workbook.xml.rels")).map(
+    (s) => ({ ...s, tables: sheetTables(s.part, read) }),
+  );
+  for (const { name: sheet, part, tables } of sheets) {
     const xml = read(part);
     if (xml === undefined) continue;
     let touched = false;
@@ -171,7 +175,7 @@ export function replaceInXlsx(
     if (touched) updated.set(part, next);
     // A shared-string header changes no sheet XML, so this runs either way.
     renameTableColumns(
-      part,
+      tables,
       changes.filter((c) => c.sheet === sheet && c.kind === "value"),
       read,
       updated,
@@ -219,19 +223,15 @@ export function replaceInXlsx(
       }),
     );
   }
-  if (renamed.length > 0)
-    refuseStaleColumnRefs(renamed, sheets, workbook, read, updated);
+  const book =
+    renamed.length > 0
+      ? followRenames(renamed, sheets, workbook, read, updated, changes)
+      : workbook;
   if (updated.size === 0) return { bytes: buf, changes };
   // Button settings hold no cached results; only a cell edit needs a recalc.
   if (changes.some((c) => c.kind !== "button"))
-    updated.set("xl/workbook.xml", withFullCalcOnLoad(workbook));
+    updated.set("xl/workbook.xml", withFullCalcOnLoad(book));
   return { bytes: rewriteZip(buf, entries, eocd, updated), changes };
-}
-
-interface ColumnRename {
-  table: string;
-  before: string;
-  after: string;
 }
 
 /** "AB12" → column 28, row 12. */
@@ -245,19 +245,23 @@ function cellPos(ref: string): { col: number; row: number } | undefined {
 
 const escapeAttr = (s: string) => escapeXml(s).replace(/"/g, "&quot;");
 
-/**
- * Excel refuses to open a workbook whose table header cell differs from the
- * column name in the table part, so a changed header cell renames the column.
- */
-function renameTableColumns(
+interface SheetTable {
+  /** Table part, e.g. xl/tables/table1.xml. */
+  part: string;
+  name: string;
+  start: { col: number; row: number };
+  end: { col: number; row: number };
+  hasHeader: boolean;
+}
+
+/** The Excel tables (list objects) of one sheet. */
+function sheetTables(
   part: string,
-  sheetChanges: CellChange[],
   read: (name: string) => string | undefined,
-  updated: Map<string, string | Buffer>,
-  renamed: ColumnRename[],
-): void {
+): SheetTable[] {
   const dir = part.slice(0, part.lastIndexOf("/") + 1);
   const rels = read(`${dir}_rels/${part.slice(dir.length)}.rels`) ?? "";
+  const tables: SheetTable[] = [];
   for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
     if (!/\/table$/.test(attr(m[0], "Type") ?? "")) continue;
     const target = attr(m[0], "Target");
@@ -265,21 +269,49 @@ function renameTableColumns(
     const at = target.startsWith("/")
       ? target.slice(1)
       : posix.normalize(dir + target);
-    const xml = read(at);
-    const tag = xml && /<table\b[^>]*>/.exec(xml)?.[0];
-    if (!xml || !tag || attr(tag, "headerRowCount") === "0") continue;
+    const tag = read(at) && /<table\b[^>]*>/.exec(read(at)!)?.[0];
+    if (!tag) continue;
     const [from, to] = (attr(tag, "ref") ?? "").split(":");
     const start = cellPos(from ?? "");
     const end = cellPos(to ?? from ?? "");
     if (!start || !end) continue;
-    const table = attr(tag, "displayName") ?? attr(tag, "name") ?? at;
+    tables.push({
+      part: at,
+      name: attr(tag, "displayName") ?? attr(tag, "name") ?? at,
+      start,
+      end,
+      hasHeader: attr(tag, "headerRowCount") !== "0",
+    });
+  }
+  return tables;
+}
+
+/**
+ * Excel refuses to open a workbook whose table header cell differs from the
+ * column name in the table part, so a changed header cell renames the column.
+ */
+function renameTableColumns(
+  tables: SheetTable[],
+  sheetChanges: CellChange[],
+  read: (name: string) => string | undefined,
+  updated: Map<string, string | Buffer>,
+  renamed: ColumnRename[],
+): void {
+  for (const t of tables) {
+    if (!t.hasHeader) continue;
     const names = new Map<number, string>();
     for (const c of sheetChanges) {
       const p = cellPos(c.cell);
-      if (p && p.row === start.row && p.col >= start.col && p.col <= end.col)
-        names.set(p.col - start.col, c.after);
+      if (
+        p &&
+        p.row === t.start.row &&
+        p.col >= t.start.col &&
+        p.col <= t.end.col
+      )
+        names.set(p.col - t.start.col, c.after);
     }
     if (names.size === 0) continue;
+    const xml = read(t.part)!;
     let i = 0;
     const columns: string[] = [];
     const next = xml.replace(/<tableColumn\b[^>]*>/g, (col) => {
@@ -292,10 +324,10 @@ function renameTableColumns(
       }
       if (after.trim() === "")
         throw new XlsxError(
-          `this would empty the header of column '${before}' in table '${table}'; Excel needs a name there`,
+          `this would empty the header of column '${before}' in table '${t.name}'; Excel needs a name there`,
         );
       columns.push(after);
-      renamed.push({ table, before, after });
+      renamed.push({ table: t.name, before, after });
       return col.replace(
         /\sname="[^"]*"/,
         () => ` name="${escapeAttr(after)}"`,
@@ -304,57 +336,100 @@ function renameTableColumns(
     const keys = columns.map((n) => n.toLowerCase());
     if (new Set(keys).size !== keys.length)
       throw new XlsxError(
-        `this would give two columns of table '${table}' the same header; Excel needs unique column names`,
+        `this would give two columns of table '${t.name}' the same header; Excel needs unique column names`,
       );
-    if (next !== xml) updated.set(at, next);
+    if (next !== xml) updated.set(t.part, next);
   }
 }
 
+const FOLLOWS = "follows the renamed table column";
+
 /**
- * A formula that still names a renamed column turns into #REF! when Excel
- * opens the file, so the edit is refused instead. Formulas that were replaced
- * along with the header (scope "both") no longer name it.
- * shortcut: any "[Old]" counts, even one meant for another table's column of
- * the same name — refusing is safe; resolve the table if that bites.
+ * Rewrite every structured reference to a renamed column, as Excel does when
+ * a header changes: cell formulas, defined names, and the calculated-column
+ * and totals formulas in the table parts. Returns the new workbook.xml text.
  */
-function refuseStaleColumnRefs(
+function followRenames(
   renamed: ColumnRename[],
-  sheets: Array<{ name: string; part: string }>,
+  sheets: Array<{ name: string; part: string; tables: SheetTable[] }>,
   workbook: string,
   read: (name: string) => string | undefined,
   updated: Map<string, string | Buffer>,
-): void {
+  changes: CellChange[],
+): string {
   const text = (p: string) => {
     const u = updated.get(p);
     return typeof u === "string" ? u : read(p);
   };
-  const formulas: string[] = [];
-  for (const { part } of sheets)
-    for (const m of (text(part) ?? "").matchAll(/<f\b[^>]*>([\s\S]*?)<\/f>/g))
-      formulas.push(decodeXml(m[1]!));
-  for (const m of workbook.matchAll(
-    /<definedName\b[^>]*>([\s\S]*?)<\/definedName>/g,
-  ))
-    formulas.push(decodeXml(m[1]!));
-  // Calculated-column and totals formulas live in the table parts.
-  for (const p of updated.keys())
-    if (p.startsWith("xl/tables/"))
-      for (const m of (text(p) ?? "").matchAll(
-        /<(?:calculatedColumnFormula|totalsRowFormula)\b[^>]*>([\s\S]*?)<\//g,
-      ))
-        formulas.push(decodeXml(m[1]!));
-  for (const r of renamed) {
-    // Inside a structured reference Excel escapes [ ] # ' with a leading '.
-    const name = r.before.replace(/['#[\]]/g, "'$&").toLowerCase();
-    const needle = new RegExp(
-      `\\[@?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]`,
-      "i",
+  const report = (
+    sheet: string,
+    cell: string,
+    before: string,
+    after: string,
+  ) => {
+    const earlier = changes.find(
+      (c) => c.sheet === sheet && c.cell === cell && c.kind === "formula",
     );
-    if (formulas.some((f) => needle.test(f)))
-      throw new XlsxError(
-        `column '${r.before}' of table '${r.table}' would be renamed to '${r.after}', but a formula still refers to it as [${r.before}] and would turn into #REF!; replace in formulas too (scope "both"), or leave the header alone`,
+    if (earlier) earlier.after = after;
+    else
+      changes.push({
+        sheet,
+        cell,
+        kind: "formula",
+        before,
+        after,
+        note: FOLLOWS,
+      });
+  };
+  for (const { name: sheet, part, tables } of sheets) {
+    const xml = text(part);
+    if (xml === undefined) continue;
+    const next = xml.replace(CELL_RE, (whole, head: string, raw?: string) => {
+      if (raw === undefined) return whole;
+      const { ref, f } = cellParts(head, raw);
+      if (!f || f.text === undefined) return whole;
+      const p = cellPos(ref ?? "");
+      const home = p
+        ? tables.find(
+            (t) =>
+              p.row >= t.start.row &&
+              p.row <= t.end.row &&
+              p.col >= t.start.col &&
+              p.col <= t.end.col,
+          )?.name
+        : undefined;
+      const stored = decodeXml(f.text);
+      const out = renameStructuredRefs(stored, renamed, home);
+      if (out === stored) return whole;
+      report(sheet, ref ?? "?", stripXll(stored), stripXll(out));
+      return whole.replace(f.match, () => `${f.open}>${escapeXml(out)}</f>`);
+    });
+    if (next !== xml) updated.set(part, next);
+    for (const t of tables) {
+      const txml = text(t.part)!;
+      const tnext = txml.replace(
+        /(<(calculatedColumnFormula|totalsRowFormula)\b[^>]*>)([\s\S]*?)(<\/\2>)/g,
+        (whole, open: string, _tag: string, body: string, close: string) => {
+          const stored = decodeXml(body);
+          const out = renameStructuredRefs(stored, renamed, t.name);
+          if (out === stored) return whole;
+          report(sheet, `table ${t.name}`, stored, out);
+          return `${open}${escapeXml(out)}${close}`;
+        },
       );
+      if (tnext !== txml) updated.set(t.part, tnext);
+    }
   }
+  return workbook.replace(
+    /(<definedName\b([^>]*)>)([\s\S]*?)(<\/definedName>)/g,
+    (whole, open: string, attrs: string, body: string, close: string) => {
+      const stored = decodeXml(body);
+      const out = renameStructuredRefs(stored, renamed);
+      if (out === stored) return whole;
+      report("(workbook)", attr(`<x${attrs}>`, "name") ?? "?", stored, out);
+      return `${open}${escapeXml(out)}${close}`;
+    },
+  );
 }
 
 /** Ask Excel to recalculate on open: edited formulas carry stale cached results. */
