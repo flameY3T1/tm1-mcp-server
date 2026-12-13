@@ -96,6 +96,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tm1_replace_in_workbook` replaces it, reported as `kind: "button"`. Only the button list is
   rewritten, in PAfE's own encoding; the IDs the button shapes call are never changed, and a list
   the tool could not write back unchanged is refused rather than reformatted.
+- **`tm1_trace_data_flow` follows a datasource the Prolog sets.** It read only the stored datasource,
+  so a process that assigns `DataSourceType`, `DatasourceNameForServer` and `DatasourceCubeview` in
+  its Prolog was invisible as a reader of that cube (45 of 200 processes on a test server do this,
+  most of Bedrock among them). Constant values, also built through local variables and `|` and
+  across continued lines, now count as the process's datasource, in the cube flow and in element
+  tracing, and are marked `datasourceSetInCode`. A value from a parameter or a computed expression,
+  and any assignment under `IF` or `WHILE`, which leaves the stored datasource possible, is listed
+  in the new `unresolvedDatasources`, with process, variable and every variant it is assigned,
+  rather than guessed from a default. Only entries that can concern the trace are listed: a view whose cube is
+  open or is the traced cube, and for an element trace a subset whose dimension is open or traced.
+  View and subset datasources that could not be read are now named in
+  `element.datasourceFetchErrors` instead of only counted.
+- **`tm1_bulk_upsert_elements` checks type changes before it writes anything, and offers a dry
+  run.** Measured on 11.8 and 12.5: an element under a consolidation turning String is refused by
+  v12 only after the new elements of the same call were created, and accepted by v11 into a String
+  child that TM1 refuses to build any other way; a consolidation with children turning Numeric or
+  String loses its children silently on both. Both are now refused up front, the second unless
+  `allowStructureLoss: true`; a change whose check cannot read the element is refused too. `dryRun: true` runs every check and returns the plan without
+  writing: elements to create and update, type changes, and which children each existing
+  consolidation would gain or lose. Every type change discards the element's cell values, also from
+  String; the warning now says so.
 
 ### Fixed
 
@@ -134,18 +155,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v11. The per-request fallback for a server without `$batch` is gone: both supported versions
   have it, and a refused envelope now surfaces as the TM1 error instead of silently re-running
   the writes one by one.
-- **`tm1_trace_data_flow` follows a datasource the Prolog sets.** It read only the stored datasource,
-  so a process that assigns `DataSourceType`, `DatasourceNameForServer` and `DatasourceCubeview` in
-  its Prolog was invisible as a reader of that cube (45 of 200 processes on a test server do this,
-  most of Bedrock among them). Constant values, also built through local variables and `|` and
-  across continued lines, now count as the process's datasource, in the cube flow and in element
-  tracing, and are marked `datasourceSetInCode`. A value from a parameter or a computed expression,
-  and any assignment under `IF` or `WHILE`, which leaves the stored datasource possible, is listed
-  in the new `unresolvedDatasources`, with process, variable and every variant it is assigned,
-  rather than guessed from a default. Only entries that can concern the trace are listed: a view whose cube is
-  open or is the traced cube, and for an element trace a subset whose dimension is open or traced.
-  View and subset datasources that could not be read are now named in
-  `element.datasourceFetchErrors` instead of only counted.
 - **`tm1_trace_data_flow` reads subset datasources on an alternate hierarchy.** TM1 names such a
   source `Dim:Hier`. Element tracing used that whole name as dimension and hierarchy, so the subset
   could not be read and a process reading an element through it was missing from the result. The
@@ -157,15 +166,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `VALIDATION_ERROR` and every problem named, before an element is created or changed. Only a child
   outside the list costs a read of the hierarchy. A cycle through existing edges that the call does
   not replace is still left to TM1.
-- **`tm1_bulk_upsert_elements` checks type changes before it writes anything, and offers a dry
-  run.** Measured on 11.8 and 12.5: an element under a consolidation turning String is refused by
-  v12 only after the new elements of the same call were created, and accepted by v11 into a String
-  child that TM1 refuses to build any other way; a consolidation with children turning Numeric or
-  String loses its children silently on both. Both are now refused up front, the second unless
-  `allowStructureLoss: true`; a change whose check cannot read the element is refused too. `dryRun: true` runs every check and returns the plan without
-  writing: elements to create and update, type changes, and which children each existing
-  consolidation would gain or lose. Every type change discards the element's cell values, also from
-  String; the warning now says so.
 - **`tm1_resolve_default_members` no longer calls every default member `defined`, and reports its
   real level.** The tool expected `DefaultMember` to answer 404 when none is maintained. TM1 answers
   with its own pick instead (measured on 11.8 and 12.5), so the tool labelled each hierarchy
