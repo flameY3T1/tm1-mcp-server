@@ -279,6 +279,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A process datasource read back with `tm1_get_process` no longer overwrites the stored ODBC
+  password.** The read masks the password as `***`, and the tool invites feeding the result back into
+  `tm1_upsert_process`; that write stored the mask as the new password. A password equal to the mask
+  is now left out of the write, so the server keeps the stored one.
 - **An error's own hint is no longer replaced by the tool's general one.** Where the failure is
   understood at the source — a folder that still holds entries, a view reference asked for its
   bytes, a transaction-log scan that ran out of time, a request that timed out — that advice now

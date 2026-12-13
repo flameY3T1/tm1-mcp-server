@@ -21,6 +21,7 @@ import type { RequestOptions, TM1HttpClient } from "../http.js";
 import { rethrowIfSystemic } from "./fallback.js";
 import { classifyExecution } from "./process-status.js";
 import { ignoredColumnsOf } from "../../lib/variables-ui-data.js";
+import { MASK } from "../../lib/mask-secrets.js";
 import {
   filterClause,
   nameFilterPredicates,
@@ -101,6 +102,9 @@ function encodeDataSource(
   const body: Record<string, unknown> = { Type: ds.type };
   for (const f of DATASOURCE_FIELDS) {
     if (ds[f] === undefined) continue;
+    // A masked password read back from get_process/getDataSource must not overwrite the stored one.
+    if (f === "password" && (ds[f] === MASK || ds[f] === "[redacted]"))
+      continue;
     if (f === "usesUnicode" && !acceptsUsesUnicode(ds.type)) {
       logger.warn(
         { processName, dataSourceType: ds.type },

@@ -475,6 +475,31 @@ describe("TM1Client – TI Development Methods", () => {
       },
     );
 
+    it.each(["***", "[redacted]"])(
+      "does not write the read-back password marker %s",
+      async (marker) => {
+        const cfg = makeConfig();
+        const sm = new SessionManager(cfg, mockLogger);
+        vi.spyOn(sm, "ensureSession").mockResolvedValue("sess");
+        vi.spyOn(sm, "authenticate").mockResolvedValue("sess");
+        const c = new TM1Client(cfg, sm, mockLogger);
+        fetchSpy.mockResolvedValueOnce(mock204Response());
+
+        await c.processes.update("ImportODBC", {
+          dataSource: {
+            type: "ODBC",
+            dataSourceNameForServer: "DSN",
+            password: marker,
+          },
+        });
+
+        const [, opts] = fetchSpy.mock.calls[0];
+        const body = JSON.parse(opts.body);
+        expect(body.DataSource).not.toHaveProperty("password");
+        expect(body.DataSource.dataSourceNameForServer).toBe("DSN");
+      },
+    );
+
     // check() used to drop it silently while the datasource write warned.
     it("check() drops usesUnicode for a non-ODBC source and warns, as the PATCH does", async () => {
       const warn = vi.mocked(mockLogger.warn);
