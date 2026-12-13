@@ -11,8 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`tm1_audit_naming` makes fewer and parallel requests.** The `processVariables` scope reads the
   variables of all processes in one request instead of one per process, the `subsets` and `views`
-  scopes read all names in one request each (falling back to the per-hierarchy and per-cube
-  listing if the server refuses it), and the per-hierarchy element scans run four at a time
+  scopes read all names in one request each, and the per-hierarchy element scans run four at a time
   instead of one after the other. Results are unchanged.
 - **`tm1_list_dimensions` with `includeElementStats` lets the server count.** It listed every element
   of every hierarchy with its type and level (218 MB on a 340-dimension model); it now asks for the
@@ -46,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters, variables, datasource and the Architect settings in up to five PATCHes, so a failure
   in a later one left the new code next to the old variables. They now send one PATCH, which TM1
   applies whole or rejects whole (measured on 11.8 and 12.5). Only a process the call created can
+  stay behind empty. Installing a new process from a `.pro` file takes three requests instead of
+  seven.
 - **BREAKING: `tm1_upsert_process` reports the requests it made in `appliedSteps`.** The field listed
   `updateProcessCode`, `updateProcessParameters`, `updateProcessVariables`,
   `updateProcessDataSource` and `updateSecurityAccess`, one name per part written. It now holds
@@ -53,7 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names what the update carried: `code`, `parameters`, `variables`, `variablesUIData`,
   `dataSource`, `hasSecurityAccess`. A client that checked `appliedSteps` for one of the old names
   reads `updatedParts` instead.
-  stay behind empty. A bundle of 107 new processes takes 321 requests instead of 749.
 - **`tm1_upload_file` into the Applications tree no longer walks the path twice.** After creating
   the document it lists the folder once to learn its ID; replacing a document needs no extra request.
 
@@ -74,8 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Formulas, constant values or both; plain text or regex; `wholeCell` keeps `1000` from hitting
   `10000`, and a number is only ever replaced as a whole. `replacements` takes several find/replace pairs, applied in order and written once. A
   dry run is the default and lists every cell with its old and new text. Writing needs
-  `dryRun: false` and `confirm` set to the target name. `saveAs` writes a new file and refuses an
-  existing name. Without it, the original is replaced after a backup copy
+  `dryRun: false` and `confirm` set to the target name. `saveAs` writes a new file with the same extension
+  and refuses an existing name. Without it, the original is replaced after a backup copy
   (`<name>.backup-<UTC timestamp>.<ext>`); an existing backup of that name is never overwritten.
   Formulas are matched as Excel shows them, without `_xll.`; on write the prefix goes back on every
   PAfE function (`TM1USER`, `DBRW`, `TM1PRIMARYDBNAME`, …) and on add-in functions the cell already
@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the changed sheets and the shared-string table are rewritten. Every
   other part of the file, macros included, stays byte for byte, and Excel recalculates on open. The
   upload is read back and compared by SHA-256. Defined names, data validation, charts and comments
+  are not searched. A changed header of an Excel table renames its table column, and every
+  structured reference to it (`Sales[Region]`, `[@Region]`, in cells, defined names, calculated
+  columns and the totals row) follows, as when the header is changed in Excel. These formula
+  changes are listed with the note "follows the renamed table column", whatever `scope` says. An
+  empty or duplicate column name is refused.
 - **Both workbook tools also reach the settings of PAfE action buttons.** PAfE keeps them outside
   the cells, as a JSON list per sheet (`TM1Actions`), so a server name, process, parameter or target
   workbook set on a button was invisible to a cell search. With `scope` `values` or `both`,
@@ -91,23 +96,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tm1_replace_in_workbook` replaces it, reported as `kind: "button"`. Only the button list is
   rewritten, in PAfE's own encoding; the IDs the button shapes call are never changed, and a list
   the tool could not write back unchanged is refused rather than reformatted.
-  are not touched.
 
 ### Fixed
 
-- **`tm1_replace_in_workbook` keeps Excel tables openable.** Replacing the text of a table's header
-  cell left the column name in the table definition unchanged, and Excel then refused to open the
-  workbook. The table column is now renamed with its header, and every structured reference to it
-  (`Sales[Region]`, `[@Region]`, in cells, defined names, calculated columns and the totals row)
-  follows, as when the header is changed in Excel. These formula changes are listed with the note
-  "follows the renamed table column", whatever `scope` says. An empty or duplicate column name is
-  refused.
 - **`tm1_write_cells` recognises a consolidated coordinate in any spelling.** The pre-check asked TM1
   for consolidations with `Name eq`, which compares exactly, while TM1 resolves a cell address without
   case and spaces: `personnelcost` passed the check and the write went out. The check now compares
   the way TM1 does (measured on 11.8 and 12.5, no slower).
-- **`tm1_replace_in_workbook` refuses a `saveAs` with another extension.** The bytes keep their package
-  type, so a macro workbook saved as `.xlsx` would not open in Excel.
 - **`tm1_search_elements` finds String attributes named in any spelling.** An attribute in
   `attributes` had to match the stored name exactly, so `city` skipped `City` without a word. Names
   now match as TM1 matches them, ignoring case and spaces.
@@ -119,7 +114,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again while the keep-alive probe was still waiting, the probe's timeout cleared the new session
   cookie: the session stayed open on the server and the next call logged in once more. Only the
   cookie the probe checked is cleared now.
-
 - **`tm1_delete_file` refuses a v12 entry it cannot tell from a folder.** It recognises a folder by the
   `@odata.type` in TM1's answer; an answer without it was deleted at once, and a folder with it
   everything inside. Such an entry is now refused. An entry added to a folder between the emptiness
@@ -143,11 +137,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tm1_trace_data_flow` follows a datasource the Prolog sets.** It read only the stored datasource,
   so a process that assigns `DataSourceType`, `DatasourceNameForServer` and `DatasourceCubeview` in
   its Prolog was invisible as a reader of that cube (45 of 200 processes on a test server do this,
-  most of Bedrock among them). Constant values, also built through local variables and `|`, now
-  count as the process's datasource, in the cube flow and in element tracing, and are marked
-  `datasourceSetInCode`. A value from a parameter or a computed expression is listed in the new
-  `unresolvedDatasources`, with process, variable and every variant it is assigned, rather than
-  guessed from a default. Only entries that can concern the trace are listed: a view whose cube is
+  most of Bedrock among them). Constant values, also built through local variables and `|` and
+  across continued lines, now count as the process's datasource, in the cube flow and in element
+  tracing, and are marked `datasourceSetInCode`. A value from a parameter or a computed expression,
+  and any assignment under `IF` or `WHILE`, which leaves the stored datasource possible, is listed
+  in the new `unresolvedDatasources`, with process, variable and every variant it is assigned,
+  rather than guessed from a default. Only entries that can concern the trace are listed: a view whose cube is
   open or is the traced cube, and for an element trace a subset whose dimension is open or traced.
   View and subset datasources that could not be read are now named in
   `element.datasourceFetchErrors` instead of only counted.
@@ -167,7 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v12 only after the new elements of the same call were created, and accepted by v11 into a String
   child that TM1 refuses to build any other way; a consolidation with children turning Numeric or
   String loses its children silently on both. Both are now refused up front, the second unless
-  `allowStructureLoss: true`. `dryRun: true` runs every check and returns the plan without
+  `allowStructureLoss: true`; a change whose check cannot read the element is refused too. `dryRun: true` runs every check and returns the plan without
   writing: elements to create and update, type changes, and which children each existing
   consolidation would gain or lose. Every type change discards the element's cell values, also from
   String; the warning now says so.
