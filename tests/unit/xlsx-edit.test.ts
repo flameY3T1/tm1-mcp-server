@@ -184,6 +184,36 @@ describe("Excel table headers", () => {
     );
   });
 
+  it("escapes a new name with special characters when the formulas are replaced too", () => {
+    const { bytes, changes } = replaceInXlsx(
+      TABLE_BOOK,
+      everywhere("Region", "Net #1 [EUR]"),
+    );
+    expect(part(bytes, "xl/worksheets/sheet1.xml")).toContain(
+      "COUNTA(Sales[Net '#1 '[EUR']])",
+    );
+    expect(changes.filter((c) => c.cell === "E1")).toEqual([
+      {
+        sheet: "Main",
+        cell: "E1",
+        kind: "formula",
+        before: "COUNTA(Sales[Region])",
+        after: "COUNTA(Sales[Net '#1 '[EUR']])",
+      },
+    ]);
+  });
+
+  it("refuses a replacement that breaks into a renamed reference", () => {
+    const eatsAll = (t: string) =>
+      t
+        .split("Region")
+        .join("Area")
+        .replace(/\d+/g, () => "");
+    expect(() => replaceInXlsx(TABLE_BOOK, eatsAll)).toThrow(
+      /renamed table column in Main!E1/,
+    );
+  });
+
   it("refuses an empty or duplicate column name", () => {
     expect(() => replaceInXlsx(TABLE_BOOK, valuesOnly("Amount", ""))).toThrow(
       /empty the header/,

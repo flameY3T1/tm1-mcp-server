@@ -60,12 +60,14 @@ function renameGroup(group: string, renames: ColumnRename[]): string {
 /**
  * The formula with every structured reference to a renamed column rewritten.
  * `homeTable` is the table the formula's cell sits in: there "[@Region]"
- * without a table name refers to it.
+ * without a table name refers to it. With `hold`, each rewritten reference is
+ * pushed there and stands in the result as a placeholder (see `PLACEHOLDER`).
  */
 export function renameStructuredRefs(
   formula: string,
   renames: ColumnRename[],
   homeTable?: string,
+  hold?: string[],
 ): string {
   let out = "";
   for (let i = 0; i < formula.length; i++) {
@@ -100,7 +102,14 @@ export function renameStructuredRefs(
     const mine = table
       ? renames.filter((r) => r.table.toLowerCase() === table.toLowerCase())
       : [];
-    out += mine.length > 0 ? renameGroup(group, mine) : group;
+    const next = mine.length > 0 ? renameGroup(group, mine) : group;
+    if (hold && next !== group) {
+      out += PLACEHOLDER(hold.length);
+      hold.push(next);
+    } else out += next;
   }
   return out;
 }
+
+/** Private-use characters no formula contains. */
+export const PLACEHOLDER = (i: number) => `${i}`;

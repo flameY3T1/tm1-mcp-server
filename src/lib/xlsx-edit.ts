@@ -39,7 +39,11 @@ import {
   xllNames,
   type ZipEntry,
 } from "./xlsx-scan.js";
-import { renameStructuredRefs, type ColumnRename } from "./xlsx-table-refs.js";
+import {
+  PLACEHOLDER,
+  renameStructuredRefs,
+  type ColumnRename,
+} from "./xlsx-table-refs.js";
 
 export interface CellChange {
   sheet: string;
@@ -225,7 +229,15 @@ export function replaceInXlsx(
   }
   const book =
     renamed.length > 0
-      ? followRenames(renamed, sheets, workbook, read, updated, changes)
+      ? followRenames(
+          renamed,
+          sheets,
+          workbook,
+          read,
+          updated,
+          changes,
+          replace,
+        )
       : workbook;
   if (updated.size === 0) return { bytes: buf, changes };
   // Button settings hold no cached results; only a cell edit needs a recalc.
@@ -356,6 +368,7 @@ function followRenames(
   read: (name: string) => string | undefined,
   updated: Map<string, string | Buffer>,
   changes: CellChange[],
+  replace: Replacer,
 ): string {
   const text = (p: string) => {
     const u = updated.get(p);
@@ -384,6 +397,13 @@ function followRenames(
   for (const { name: sheet, part, tables } of sheets) {
     const xml = text(part);
     if (xml === undefined) continue;
+    // The formulas as they were before this edit, by cell.
+    const original = new Map<string, string>();
+    for (const m of (read(part) ?? "").matchAll(CELL_RE)) {
+      if (m[2] === undefined) continue;
+      const { ref, f } = cellParts(m[1]!, m[2]);
+      if (ref && f?.text !== undefined) original.set(ref, decodeXml(f.text));
+    }
     const next = xml.replace(CELL_RE, (whole, head: string, raw?: string) => {
       if (raw === undefined) return whole;
       const { ref, f } = cellParts(head, raw);
@@ -399,9 +419,24 @@ function followRenames(
           )?.name
         : undefined;
       const stored = decodeXml(f.text);
-      const out = renameStructuredRefs(stored, renamed, home);
+      const orig = original.get(ref ?? "") ?? stored;
+      // Start again from the original formula: the replacements run on
+      // everything but the references to renamed columns, which are
+      // rewritten once, escaped as Excel needs them (Sales[Net '#1]).
+      const held: string[] = [];
+      const masked = renameStructuredRefs(stripXll(orig), renamed, home, held);
+      if (held.length === 0) return whole;
+      let after = replace(masked, "formula");
+      held.forEach((g, i) => {
+        if (after.split(PLACEHOLDER(i)).length !== 2)
+          throw new XlsxError(
+            `a replacement changed a reference to a renamed table column in ${sheet}!${ref ?? "?"}; replace the header with scope 'values'`,
+          );
+        after = after.replace(PLACEHOLDER(i), () => g);
+      });
+      const out = addXll(after, xllNames(orig));
       if (out === stored) return whole;
-      report(sheet, ref ?? "?", stripXll(stored), stripXll(out));
+      report(sheet, ref ?? "?", stripXll(orig), after);
       return whole.replace(f.match, () => `${f.open}>${escapeXml(out)}</f>`);
     });
     if (next !== xml) updated.set(part, next);
