@@ -28,7 +28,11 @@ function closing(f: string, i: number): number {
 /** One column item: "Region", "@Region"; "#This Row" and the like stay. */
 function renameItem(item: string, renames: ColumnRename[]): string {
   const at = item.startsWith("@") ? "@" : "";
-  const name = unescapeName(item.slice(at.length)).trim().toLowerCase();
+  const raw = item.slice(at.length);
+  // An unescaped "#" opens a specifier (#Data, #This Row); a column of that
+  // name is written '#Data. Spaces count: " Region" is another column.
+  if (raw.startsWith("#")) return item;
+  const name = unescapeName(raw).toLowerCase();
   const hit = renames.find((r) => r.before.toLowerCase() === name);
   return hit ? at + escapeName(hit.after) : item;
 }
@@ -111,5 +115,9 @@ export function renameStructuredRefs(
   return out;
 }
 
-/** Private-use characters no formula contains. */
-export const PLACEHOLDER = (i: number) => `${i}`;
+/**
+ * One private-use character per held reference: no formula contains one, and
+ * it holds no digit or letter a replacement could match. A formula is at most
+ * 8192 characters, so its references never run past the 6400 of that block.
+ */
+export const PLACEHOLDER = (i: number) => String.fromCharCode(0xe000 + i);
