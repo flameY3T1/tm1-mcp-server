@@ -44,7 +44,7 @@ accumulated `[Unreleased]` changes.
    `--allow-skip` only if you accept that). This is the only check that touches
    compiled `dist/`; `verify` and the live suite both run against source.
 7. **Publish to npm:** `npm publish` — `prepublishOnly` runs `verify`, then
-   `prepack` does a clean `rm -rf dist && build`, so the tarball can never carry
+   `prepack` removes `dist` and builds, so the tarball can never carry
    stale cruft. Sanity-check first with `npm pack --dry-run` (watch total files /
    size; no `dist.bak`, `.env`, `.mcp.json`, tests, or maps).
 8. **GitHub release:** create a release for the `vX.Y.Z` tag with the changelog
@@ -52,7 +52,7 @@ accumulated `[Unreleased]` changes.
 
 ## Guardrails already wired
 
-- `prepack` (`rm -rf dist && npm run build`) — clean tarball, no stale `dist/`
+- `prepack` (remove `dist`, then `npm run build`) — clean tarball, no stale `dist/`
   cruft. Runs on `npm pack` and `npm publish`.
 - `prepublishOnly` (`npm run verify`) — publish aborts if the full gate
   (typecheck + lints + tests) is not green.
