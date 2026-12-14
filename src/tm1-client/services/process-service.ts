@@ -93,6 +93,9 @@ const DATASOURCE_FIELDS = [
   "subset",
 ] as const satisfies ReadonlyArray<Exclude<keyof DataSource, "type">>;
 
+/** What a read returns in place of a stored datasource password. */
+const REDACTED = "[redacted]";
+
 /** Write body for a DataSource; drops usesUnicode where TM1 rejects it. */
 function encodeDataSource(
   ds: DataSource,
@@ -103,8 +106,7 @@ function encodeDataSource(
   for (const f of DATASOURCE_FIELDS) {
     if (ds[f] === undefined) continue;
     // A masked password read back from get_process/getDataSource must not overwrite the stored one.
-    if (f === "password" && (ds[f] === MASK || ds[f] === "[redacted]"))
-      continue;
+    if (f === "password" && (ds[f] === MASK || ds[f] === REDACTED)) continue;
     if (f === "usesUnicode" && !acceptsUsesUnicode(ds.type)) {
       logger.warn(
         { processName, dataSourceType: ds.type },
@@ -843,7 +845,7 @@ export class ProcessService {
       // Never surface the ODBC datasource password to the caller/LLM — return a
       // presence marker so the field stays observable without leaking the credential.
       out[f] =
-        f === "password" && !opts?.includeSecrets ? (v ? "[redacted]" : "") : v;
+        f === "password" && !opts?.includeSecrets ? (v ? REDACTED : "") : v;
     }
     return out as DataSource;
   }
