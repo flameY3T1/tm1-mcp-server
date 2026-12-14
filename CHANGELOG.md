@@ -62,18 +62,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tm1_search_file_content` searches inside the Excel workbooks on the server.** It walks a folder
   recursively, reads every `.xlsx`/`.xlsm` in memory and returns only the matching cells: file,
   sheet, cell, formula and cached value. Nothing is written to disk and no bytes pass through the
-  conversation, and it stops reading workbooks once `maxMatches` cells are found. Formulas read as
+  conversation, and it stops reading workbooks once `maxMatches` cells are found (50 by default).
+  `groupBy: "file"` returns one row per workbook with its number of hits instead, and `path` also
+  takes a single workbook, so a broad pattern is narrowed in two steps. Formulas read as
   Excel shows them, without the `_xll.` prefix stored for add-in functions. For a formula it also looks up the values of the single cells and defined names it
   refers to, so `DBRW(pCube,$B$1,…)` is found when `pCube` or `$B$1` holds the search text. These
   are the values Excel stored at the last save; nothing is recalculated, and ranges, `INDIRECT`
   and references into other workbooks stay unresolved. A copied formula is reported once, on its
   first cell, with the range it covers. Legacy `.xls`, `.xlsb` and encrypted workbooks are listed
-  under `skipped`. Works in both containers; `container: "applications"` is the tree PAW and PAfE
-  upload to.
+  under `skipped`. `scope: "formulaText"` matches the formula text alone, without the values it
+  refers to. A defined name that matches by its name or its definition is a hit of its own
+  (`field: "definedName"`, the name in `cell`, the definition in `formula`). Backup copies written
+  by `tm1_replace_in_workbook` are not searched. Works in both containers;
+  `container: "applications"` is the tree PAW and PAfE upload to.
 - **`tm1_replace_in_workbook` finds and replaces text in the cells of one workbook on the server.**
   Formulas, constant values or both; plain text or regex; `wholeCell` keeps `1000` from hitting
   `10000`, and a number is only ever replaced as a whole. `replacements` takes several find/replace pairs, applied in order and written once. A
-  dry run is the default and lists every cell with its old and new text. Writing needs
+  dry run is the default and lists the first 50 cells with their old and new text, with the total and a
+  count per kind (`changesByKind`). A constant whose new text starts with `=` becomes a formula, as
+  when typed into Excel. Writing needs
   `dryRun: false` and `confirm` set to the target name. `saveAs` writes a new file with the same extension
   and refuses an existing name. Without it, the original is replaced after a backup copy
   (`<name>.backup-<UTC timestamp>.<ext>`); an existing backup of that name is never overwritten.
@@ -93,9 +100,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workbook set on a button was invisible to a cell search. With `scope` `values` or `both`,
   `tm1_search_file_content` now returns each matching setting with the button's caption in `cell`
   and the setting in the new `field` (for example `TiAction.ServerName`), and
-  `tm1_replace_in_workbook` replaces it, reported as `kind: "button"`. Only the button list is
+  `tm1_replace_in_workbook` replaces it, reported as `kind: "button"`. A button without a caption
+  is named by the cell under its top-left corner, and a replaced setting of a button that no shape
+  on the sheet calls carries a note. `scope: "buttons"` in `tm1_replace_in_workbook`
+  replaces button settings only and leaves a cell with the same text alone. Only the button list is
   rewritten, in PAfE's own encoding; the IDs the button shapes call are never changed, and a list
-  the tool could not write back unchanged is refused rather than reformatted.
+  the tool could not write back unchanged is refused rather than reformatted. When the server
+  name of a TI button is replaced by a reference (`=Name`), its use-reference switch
+  (`TiAction.UserReferenceForServerName`) is turned on and listed as a change.
+- **`tm1_get_server_info` reports the version of this MCP server** in `mcpServerVersion`.
 - **`tm1_trace_data_flow` follows a datasource the Prolog sets.** It read only the stored datasource,
   so a process that assigns `DataSourceType`, `DatasourceNameForServer` and `DatasourceCubeview` in
   its Prolog was invisible as a reader of that cube (45 of 200 processes on a test server do this,
@@ -120,6 +133,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`npm pack` works on Windows.** The `prepack` script removed `dist` with `rm -rf`, which `cmd`
+  does not know; it now uses Node.
 - **`tm1_write_cells` recognises a consolidated coordinate in any spelling.** The pre-check asked TM1
   for consolidations with `Name eq`, which compares exactly, while TM1 resolves a cell address without
   case and spaces: `personnelcost` passed the check and the write went out. The check now compares
