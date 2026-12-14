@@ -17,6 +17,7 @@ import { AuditLogDetailSchema } from "../../schemas/monitoring.js";
 
 export const ServerInfoSchema = z
   .object({
+    mcpServerVersion: z.string().describe("Version of this MCP server"),
     serverName: z.string(),
     productVersion: z.string(),
     productEdition: z.string().optional(),

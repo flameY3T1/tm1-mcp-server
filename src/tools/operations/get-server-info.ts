@@ -3,6 +3,7 @@ import { maskSecretsDeep } from "../../lib/mask-secrets.js";
 import { READ_ONLY } from "../annotations.js";
 import { ServerInfoSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
+import { VERSION } from "../../version.js";
 
 // Pull a nested key path from the raw merged configuration. Returns undefined if any
 // segment is missing — TM1 versions vary in which sections they expose.
@@ -30,6 +31,7 @@ export const registerGetServerInfo = defineTool({
     const x = info.extra ?? {};
 
     const payload = {
+      mcpServerVersion: VERSION,
       serverName: info.serverName,
       productVersion: info.productVersion,
       productEdition: info.productEdition,

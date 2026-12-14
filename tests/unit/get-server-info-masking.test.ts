@@ -57,6 +57,7 @@ describe("tm1_get_server_info – _raw credential masking", () => {
     // No credential literal survives anywhere in the serialized payload.
     expect(text).not.toContain("ldap-secret");
     expect(text).not.toContain("svc-secret");
+    expect(JSON.parse(text).mcpServerVersion).toMatch(/^\d+\.\d+\.\d+/);
 
     const payload = JSON.parse(text) as { _raw: Record<string, any> };
     expect(payload._raw.Access.LDAP.Password).toBe("***");
