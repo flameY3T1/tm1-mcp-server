@@ -10,7 +10,7 @@ import { DESTRUCTIVE } from "../annotations.js";
 import { defineTool } from "../define-tool.js";
 import { CONTAINER_SCHEMA } from "./container.js";
 
-const LISTED_CHANGES = 200;
+const LISTED_CHANGES = 50;
 
 /** `Reports/Plan.xlsm` → `Reports/Plan.backup-20261209T183000.xlsm` */
 function backupName(path: string, now: Date): string {
@@ -20,12 +20,21 @@ function backupName(path: string, now: Date): string {
 
 const ChangeSchema = z.object({
   sheet: z.string(),
-  cell: z.string().describe("A1 reference, or the button caption"),
+  cell: z
+    .string()
+    .describe(
+      "A1 reference; for a button its caption, else the cell it sits in, else its key",
+    ),
   kind: z.enum(["formula", "value", "button"]),
   field: z.string().optional().describe("Action-button setting"),
   before: z.string(),
   after: z.string(),
-  note: z.string().optional(),
+  note: z
+    .string()
+    .optional()
+    .describe(
+      "What else the edit did or lost; also marks a button no shape calls",
+    ),
 });
 
 export const registerReplaceInWorkbook = defineTool({
@@ -36,7 +45,8 @@ export const registerReplaceInWorkbook = defineTool({
     "saveAs writes a new file; without it the original is replaced after a backup copy.",
     "Formulas match as Excel shows them; on write the `_xll.` prefix goes back on PAfE functions and on add-in functions the cell already used.",
     "Numbers are replaced only when `find` matches the whole number.",
-    "Scope 'values' also covers the text settings of PAfE action buttons (server, process, parameters, target workbook).",
+    "A constant whose new text starts with `=` becomes a formula, as when typed into Excel.",
+    "Scope 'values' also covers the text settings of PAfE action buttons (server, process, parameters, target workbook). Scope 'buttons' leaves the cells alone. A button is named by its caption, else by the cell it sits in. A TI button's server name replaced by a reference (`=Name`) also gets its use-reference switch turned on.",
     "Macros and untouched parts stay byte-identical; Excel recalculates on open. Defined names, data validation, charts and comments are not searched.",
     "A changed Excel-table header renames its table column, and every structured reference to it (Table[Column]) follows, as in Excel, also in defined names; those formulas are listed too.",
     "Find the cells first with tm1_search_file_content.",
@@ -53,6 +63,11 @@ export const registerReplaceInWorkbook = defineTool({
       .nullable()
       .describe("Read-back matched what was sent"),
     changeCount: z.number().int(),
+    changesByKind: z.object({
+      formula: z.number().int(),
+      value: z.number().int(),
+      button: z.number().int(),
+    }),
     changes: z.array(ChangeSchema).describe(`First ${LISTED_CHANGES} changes`),
   },
   input: {
@@ -82,11 +97,11 @@ export const registerReplaceInWorkbook = defineTool({
     regex: z.boolean().optional().default(false),
     caseSensitive: z.boolean().optional().default(false),
     scope: z
-      .enum(["formulas", "values", "both"])
+      .enum(["formulas", "values", "buttons", "both"])
       .optional()
       .default("both")
       .describe(
-        "'formulas': formula text. 'values': constant cell values and action-button settings. Default 'both'.",
+        "'formulas': formula text. 'values': constant cell values and action-button settings. 'buttons': action-button settings only, no cell. Default 'both'.",
       ),
     wholeCell: z
       .boolean()
@@ -167,18 +182,22 @@ export const registerReplaceInWorkbook = defineTool({
     const steps = replacements.map(({ find, replace }) => {
       // Values are matched as typed: only formulas hide the `_xll.` prefix.
       const body = regex ? find : escapeRegex(find);
+      const text = sub(wholeCell ? whole(body) : body, replace);
       return {
         formula: regex
           ? sub(find, replace)
           : sub(escapeRegex(stripXll(find)), stripXll(replace)),
-        text: sub(wholeCell ? whole(body) : body, replace),
+        text,
+        button: text,
         number: sub(whole(body), replace),
       };
     });
+    const cells = scope === "values" || scope === "both";
     const inScope = {
-      formula: scope !== "values",
-      text: scope !== "formulas",
-      number: scope !== "formulas",
+      formula: scope === "formulas" || scope === "both",
+      text: cells,
+      number: cells,
+      button: cells || scope === "buttons",
     };
     const replacer: Replacer = (text, kind) =>
       inScope[kind] ? steps.reduce((t, step) => step[kind](t), text) : text;
@@ -199,6 +218,11 @@ export const registerReplaceInWorkbook = defineTool({
       backup: null as string | null,
       verified: null as boolean | null,
       changeCount: changes.length,
+      changesByKind: {
+        formula: changes.filter((c) => c.kind === "formula").length,
+        value: changes.filter((c) => c.kind === "value").length,
+        button: changes.filter((c) => c.kind === "button").length,
+      },
       changes: changes.slice(0, LISTED_CHANGES),
     };
     if (dryRun || changes.length === 0) return actionResponse(result);

@@ -256,6 +256,12 @@ export interface XlsxWorkbook {
   cells: XlsxCell[];
   /** Defined names: global ones under their name, sheet-local ones under "Sheet!Name". */
   names: Map<string, string>;
+  /** The same names as written, for listing; `sheet` is null for a global one. */
+  definedNames: Array<{
+    sheet: string | null;
+    name: string;
+    definition: string;
+  }>;
   /** Cached value of a cell (sheet name case-insensitive, ref without "$"). */
   value: (sheet: string, ref: string) => string | null | undefined;
   /** Every text setting of the sheets' PAfE action buttons. */
@@ -288,6 +294,10 @@ export function sheetParts(
   return sheets;
 }
 
+/** The part a relationship of a part in `dir` points at. */
+export const relTarget = (dir: string, target: string): string =>
+  target.startsWith("/") ? target.slice(1) : posix.normalize(dir + target);
+
 /**
  * The PAfE action buttons of one sheet. PAfE keeps their settings as a JSON
  * list in the part the sheet's <customPr name="TM1Actions"> points at, in
@@ -315,9 +325,7 @@ export function sheetButtons(
   ].find((m) => attr(m[0], "Id") === id);
   const target = rel && attr(rel[0], "Target");
   if (!target) return undefined;
-  const at = target.startsWith("/")
-    ? target.slice(1)
-    : posix.normalize(dir + target);
+  const at = relTarget(dir, target);
   const raw = bytes(at);
   if (!raw) return undefined;
   const bom = raw[0] === 0xff && raw[1] === 0xfe;
@@ -360,11 +368,60 @@ export function mapButtonText(
   );
 }
 
-/** What a user calls the button: its caption, else its key. */
-export const buttonLabel = (b: ButtonPart["buttons"][number]): string => {
+const columnName = (index: number): string =>
+  index < 0
+    ? ""
+    : columnName(Math.floor(index / 26) - 1) +
+      String.fromCharCode(65 + (index % 26));
+
+/**
+ * Where the action buttons of one sheet sit: per button key, the cell under
+ * the top-left corner of every shape that calls ExecuteAction_<Key>. A copied
+ * shape gives one key several cells, a grouped shape reports its group's cell,
+ * and a key without an entry has no shape left on the sheet.
+ */
+export function buttonCells(
+  part: string,
+  bytes: (name: string) => Buffer | undefined,
+): Map<string, string[]> {
+  const dir = part.slice(0, part.lastIndexOf("/") + 1);
+  const rels = bytes(`${dir}_rels/${part.slice(dir.length)}.rels`);
+  const cells = new Map<string, string[]>();
+  for (const m of (rels?.toString("utf8") ?? "").matchAll(
+    /<Relationship\b[^>]*>/g,
+  )) {
+    const target = attr(m[0], "Target");
+    if (!target || !attr(m[0], "Type")?.endsWith("/drawing")) continue;
+    const at = relTarget(dir, target);
+    for (const a of (bytes(at)?.toString("utf8") ?? "").matchAll(
+      /<xdr:(twoCellAnchor|oneCellAnchor)\b[\s\S]*?<\/xdr:\1>/g,
+    )) {
+      const from =
+        /<xdr:from>\s*<xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/.exec(
+          a[0],
+        );
+      if (!from) continue;
+      const cell = columnName(Number(from[1])) + (Number(from[2]) + 1);
+      for (const k of a[0].matchAll(/\bmacro="[^"]*ExecuteAction_([^"]+)"/g)) {
+        const list = cells.get(k[1]!) ?? [];
+        if (!list.includes(cell)) list.push(cell);
+        cells.set(k[1]!, list);
+      }
+    }
+  }
+  return cells;
+}
+
+/** What a user calls the button: its caption, else the cell it sits in, else its key. */
+export const buttonLabel = (
+  b: ButtonPart["buttons"][number],
+  cells: Map<string, string[]>,
+): string => {
   const caption = (b.Value as { Appearance?: { Caption?: unknown } })
     ?.Appearance?.Caption;
-  return typeof caption === "string" && caption !== "" ? caption : b.Key;
+  return typeof caption === "string" && caption !== ""
+    ? caption
+    : (cells.get(b.Key)?.join(", ") ?? b.Key);
 };
 
 /** The button list as PAfE writes it: .NET escapes "/" as "\/". */
@@ -388,6 +445,7 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
     attr(m[0], "name"),
   );
   const names = new Map<string, string>();
+  const definedNames: XlsxWorkbook["definedNames"] = [];
   for (const m of workbook.matchAll(
     /<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g,
   )) {
@@ -398,6 +456,11 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
     const key =
       local === undefined ? name : `${allSheets[Number(local)]}!${name}`;
     names.set(key.toLowerCase(), decodeXml(m[2]!));
+    definedNames.push({
+      sheet: local === undefined ? null : (allSheets[Number(local)] ?? null),
+      name,
+      definition: decodeXml(m[2]!),
+    });
   }
 
   const cells: XlsxCell[] = [];
@@ -405,8 +468,11 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
   for (const { name: sheet, part } of sheets) {
     const xml = text(part);
     if (xml === undefined) continue;
-    for (const b of sheetButtons(part, xml, bytes)?.buttons ?? []) {
-      const button = buttonLabel(b);
+    const bp = sheetButtons(part, xml, bytes);
+    // The drawing is read only for a sheet that has buttons.
+    const at = bp ? buttonCells(part, bytes) : new Map<string, string[]>();
+    for (const b of bp?.buttons ?? []) {
+      const button = buttonLabel(b, at);
       mapButtonText(b.Value, (field, value) => {
         buttons.push({ sheet, button, field, value });
         return value;
@@ -444,7 +510,7 @@ export function readXlsx(buf: Buffer): XlsxWorkbook {
   }
   const value = (sheet: string, ref: string) =>
     bySheet.get(sheet.toLowerCase())?.get(ref);
-  return { cells, names, value, buttons };
+  return { cells, names, definedNames, value, buttons };
 }
 
 // Cell references in a formula: optional sheet prefix, then $A$1-style.

@@ -481,12 +481,17 @@ describe("PAfE action buttons", () => {
     '"Connection":{"Datasource":"https:\\/\\/pax.example.test","Server":""},"ID":"k1","Name":"TM1Button_k1",' +
     '"NavigationAction":{"TargetWorkbookName":"Velt\\\\Plan.xlsm","MappingLiterals":[]},' +
     '"TiAction":{"ParameterLiterals":[{"Name":"pYear","Value":"Velt"}],"ProcessName":null,"ServerName":"Velt","ProcessRecalc":1},"Version":"4"}}]';
+  const shape = (key: string, col: number, row: number) =>
+    `<xdr:twoCellAnchor><xdr:from><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:sp macro="[0]!Main.ExecuteAction_${key}"/></xdr:twoCellAnchor>`;
+  // k1 has one shape, k2 was copied once, k3 lost its shape.
+  const SHAPES = shape("k1", 2, 11) + shape("k2", 27, 0) + shape("k2", 1, 4);
   const buttonBook = (json: string, bom = false) =>
     zip({
       "xl/workbook.xml": `<workbook><sheets><sheet name="Main" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="1"/></workbook>`,
       "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
       "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><customProperties><customPr name="TM1Actions" r:id="rIdP"/></customProperties></worksheet>`,
-      "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships><Relationship Id="rIdP" Target="../customProperty1.bin"/></Relationships>`,
+      "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships><Relationship Id="rIdP" Target="../customProperty1.bin"/><Relationship Id="rIdD" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`,
+      "xl/drawings/drawing1.xml": `<xdr:wsDr>${SHAPES}</xdr:wsDr>`,
       "xl/customProperty1.bin": Buffer.concat([
         Buffer.from(bom ? [0xff, 0xfe] : []),
         Buffer.from(json, "utf16le"),
@@ -550,7 +555,7 @@ describe("PAfE action buttons", () => {
     for (const bom of [false, true]) {
       const book = buttonBook(JSON_TEXT, bom);
       const { bytes, changes } = replaceInXlsx(book, (t, kind) =>
-        kind === "text" && t === "Velt" ? "Quillon" : t,
+        kind === "button" && t === "Velt" ? "Quillon" : t,
       );
       expect(changes).toEqual([
         {
@@ -590,10 +595,102 @@ describe("PAfE action buttons", () => {
     }
   });
 
+  it("names a button without caption by its cells, and marks one without a shape", () => {
+    const bare = (key: string) =>
+      `{"Key":"${key}","Value":{"Appearance":{"Caption":""},"TiAction":{"ServerName":"Velt"}}}`;
+    const book = buttonBook(`[${bare("k2")},${bare("k3")}]`);
+    expect(readXlsx(book).buttons.map((b) => b.button)).toEqual([
+      "AB1, B5",
+      "AB1, B5",
+      "k3",
+      "k3",
+    ]);
+    const { changes } = replaceInXlsx(book, (t) =>
+      t === "Velt" ? "Quillon" : t,
+    );
+    expect(changes.map((c) => [c.cell, c.note])).toEqual([
+      ["AB1, B5", undefined],
+      ["k3", "no shape on the sheet calls this button"],
+    ]);
+  });
+
   it("refuses a button list it would not reproduce unchanged", () => {
     const spaced = JSON_TEXT.replace('"Key":"k1"', '"Key": "k1"');
     expect(() =>
       replaceInXlsx(buttonBook(spaced), (t) => t.replace("Velt", "Quillon")),
     ).toThrow(/cannot rewrite safely/);
+  });
+
+  it("switches a server setting to 'use reference' when it becomes =Name", () => {
+    const withFlags = JSON_TEXT.replace(
+      '"Server":""',
+      '"Server":"Velt","UseServerRef":false',
+    ).replace(
+      '"ServerName":"Velt"',
+      '"ServerName":"Velt","UserReferenceForServerName":false',
+    );
+    const { bytes, changes } = replaceInXlsx(buttonBook(withFlags), (t) =>
+      t === "Velt" ? "=_Srv" : t,
+    );
+    expect(
+      changes.map((c) => `${c.field}:${c.after}`).filter((c) => /Ref/.test(c)),
+    ).toEqual(["TiAction.UserReferenceForServerName:true"]);
+    const json = buttonPart(bytes).toString("utf16le");
+    // The connection keeps its reference elsewhere; its switch is left alone.
+    expect(json).toContain('"Server":"=_Srv","UseServerRef":false');
+    expect(json).toContain(
+      '"ServerName":"=_Srv","UserReferenceForServerName":true',
+    );
+    // A parameter value is no reference setting, and a missing switch is not invented.
+    const plain = replaceInXlsx(buttonBook(JSON_TEXT), (t) =>
+      t === "Velt" ? "=_Srv" : t,
+    );
+    expect(buttonPart(plain.bytes).toString("utf16le")).not.toMatch(/Ref/);
+  });
+});
+
+describe("scope 'buttons'", () => {
+  it("replaces a button setting and leaves the cell with the same text alone", async () => {
+    const book = zip({
+      "xl/workbook.xml": `<workbook><sheets><sheet name="Main" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="1"/></workbook>`,
+      "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Velt</t></is></c></row></sheetData><customProperties><customPr name="TM1Actions" r:id="rIdP"/></customProperties></worksheet>`,
+      "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships><Relationship Id="rIdP" Target="../customProperty1.bin"/></Relationships>`,
+      "xl/customProperty1.bin": Buffer.from(
+        '[{"Key":"k1","Value":{"Appearance":{"Caption":"Go"},"TiAction":{"ServerName":"Velt"}}}]',
+        "utf16le",
+      ),
+    });
+    const args = { replacements: [{ find: "Velt", replace: "=_Srv" }] };
+    const only = await tool([], book).call({ ...args, scope: "buttons" });
+    expect(only.changesByKind).toEqual({ formula: 0, value: 0, button: 1 });
+    const values = await tool([], book).call({ ...args, scope: "values" });
+    expect(values.changesByKind).toEqual({ formula: 0, value: 1, button: 1 });
+    const formulas = await tool([], book).call({ ...args, scope: "formulas" });
+    expect(formulas.changeCount).toBe(0);
+  });
+});
+
+describe("a constant replaced by =text", () => {
+  it("becomes a formula, with _xll. on PAfE functions", () => {
+    const { bytes, changes } = replaceInXlsx(BOOK, (t) =>
+      t === "Brindle" ? "=_Srv" : t === "1000" ? '=DBRW("c",A1)' : t,
+    );
+    expect(changes.map((c) => `${c.cell}:${c.after}:${c.note}`)).toEqual([
+      "A1:=_Srv:now a formula",
+      "B1:=_Srv:now a formula",
+      "C1:=_Srv:now a formula",
+      'C3:=DBRW("c",A1):now a formula',
+    ]);
+    const sheet = part(bytes, "xl/worksheets/sheet1.xml");
+    expect(sheet).toContain('<c r="A1"><f>_Srv</f></c>');
+    expect(sheet).toContain('<c r="C3"><f>_xll.DBRW("c",A1)</f></c>');
+    expect(part(bytes, "xl/sharedStrings.xml")).toBe(
+      part(BOOK, "xl/sharedStrings.xml"),
+    );
+    expect(part(bytes, "xl/workbook.xml")).toContain('fullCalcOnLoad="1"');
+    expect(readXlsx(bytes).cells.find((c) => c.ref === "A1")?.formula).toBe(
+      "_Srv",
+    );
   });
 });

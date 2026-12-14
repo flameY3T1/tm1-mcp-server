@@ -25,7 +25,9 @@ import {
   XlsxError,
   addXll,
   attr,
+  buttonCells,
   buttonLabel,
+  relTarget,
   cellParts,
   decodeXml,
   encodeButtons,
@@ -47,7 +49,7 @@ import {
 
 export interface CellChange {
   sheet: string;
-  /** A1 reference, or the button's caption for kind "button". */
+  /** A1 reference; for kind "button" its caption, else the cell it sits in, else its key. */
   cell: string;
   kind: "formula" | "value" | "button";
   /** The button setting, e.g. "TiAction.ServerName". */
@@ -66,7 +68,7 @@ export interface CellChange {
  */
 export type Replacer = (
   text: string,
-  kind: "formula" | "text" | "number",
+  kind: "formula" | "text" | "number" | "button",
 ) => string;
 
 const escapeXml = (s: string) =>
@@ -81,6 +83,19 @@ const lossNote = (xml: string) =>
   /<r>|<rPh\b/.test(xml)
     ? { note: "rich-text or phonetic formatting of this text was removed" }
     : {};
+
+/** A constant whose new text starts with "=" is a formula, as when typed into Excel. */
+const becomesFormula = (before: string, after: string) =>
+  after.length > 1 && after.startsWith("=") && !before.startsWith("=");
+
+/**
+ * The switch that makes PAfE read a button setting as a reference, not as text.
+ * Connection.Server/Datasource have switches too (UseServerRef, UseDatasourceRef)
+ * but keep the reference in a separate *Address setting; no sample shows how.
+ */
+const REF_FLAG: Record<string, string> = {
+  "TiAction.ServerName": "UserReferenceForServerName",
+};
 
 export function replaceInXlsx(
   buf: Buffer,
@@ -141,8 +156,15 @@ export function replaceInXlsx(
         const text = escapeXml(addXll(after, xllNames(stored)));
         return whole.replace(f.match, () => `${f.open}>${text}</f>`);
       }
+      const formulaCell = (before: string, after: string) => {
+        change("value", before, after, { note: "now a formula" });
+        const text = escapeXml(addXll(after.slice(1), []));
+        return `<c${head.replace(/\st="[^"]*"/, "")}><f>${text}</f></c>`;
+      };
       if (type === "s") {
         const hit = sharedChange(Number(v?.text));
+        if (hit && becomesFormula(hit.before, hit.after))
+          return formulaCell(hit.before, hit.after);
         if (hit) changes.push({ sheet, cell, kind: "value", ...hit });
         return whole;
       }
@@ -150,6 +172,7 @@ export function replaceInXlsx(
         const before = runText(body);
         const after = replace(before, "text");
         if (after === before) return whole;
+        if (becomesFormula(before, after)) return formulaCell(before, after);
         change("value", before, after, lossNote(body));
         return whole.replace(
           /<is>[\s\S]*<\/is>/,
@@ -162,6 +185,7 @@ export function replaceInXlsx(
         // A string constant some writers store without a formula.
         const after = replace(before, "text");
         if (after === before) return whole;
+        if (becomesFormula(before, after)) return formulaCell(before, after);
         change("value", before, after);
         return whole.replace(v.match, () => `<v>${escapeXml(after)}</v>`);
       }
@@ -169,6 +193,7 @@ export function replaceInXlsx(
       if (type !== undefined && type !== "n") return whole;
       const after = replace(before, "number");
       if (after === before) return whole;
+      if (becomesFormula(before, after)) return formulaCell(before, after);
       change("value", before, after);
       if (NUMBER_RE.test(after))
         return whole.replace(v.match, () => `<v>${after}</v>`);
@@ -186,35 +211,7 @@ export function replaceInXlsx(
       renamed,
     );
 
-    const bp = sheetButtons(part, xml, bytes);
-    if (!bp) continue;
-    let buttonsTouched = false;
-    const buttons = bp.buttons.map((b) => ({
-      ...b,
-      Value: mapButtonText(b.Value, (field, before) => {
-        const after = replace(before, "text");
-        if (after !== before) {
-          buttonsTouched = true;
-          changes.push({
-            sheet,
-            cell: buttonLabel(b),
-            kind: "button",
-            field,
-            before,
-            after,
-          });
-        }
-        return after;
-      }),
-    }));
-    if (!buttonsTouched) continue;
-    // Rewriting must not change what was not replaced: refuse a list this
-    // encoder would not reproduce byte for byte.
-    if (!encodeButtons(bp, bp.buttons).equals(bp.raw))
-      throw new XlsxError(
-        `the action buttons on sheet '${sheet}' are stored in a form this tool cannot rewrite safely`,
-      );
-    updated.set(bp.part, encodeButtons(bp, buttons));
+    replaceButtons(sheet, part, xml, bytes, replace, changes, updated);
   }
 
   if (sstXml !== undefined && sstHit.size > 0) {
@@ -223,7 +220,10 @@ export function replaceInXlsx(
       "xl/sharedStrings.xml",
       sstXml.replace(SI_RE, (whole) => {
         const hit = sstHit.get(i++);
-        return hit ? `<si>${textElement(hit.after)}</si>` : whole;
+        // A string that became a formula left the table's users; it stays as it was.
+        return hit && !becomesFormula(hit.before, hit.after)
+          ? `<si>${textElement(hit.after)}</si>`
+          : whole;
       }),
     );
   }
@@ -244,6 +244,71 @@ export function replaceInXlsx(
   if (changes.some((c) => c.kind !== "button"))
     updated.set("xl/workbook.xml", withFullCalcOnLoad(book));
   return { bytes: rewriteZip(buf, entries, eocd, updated), changes };
+}
+
+/** Replace in the action-button settings of one sheet (see the file header). */
+function replaceButtons(
+  sheet: string,
+  part: string,
+  xml: string,
+  bytes: (name: string) => Buffer | undefined,
+  replace: Replacer,
+  changes: CellChange[],
+  updated: Map<string, string | Buffer>,
+): void {
+  const bp = sheetButtons(part, xml, bytes);
+  if (!bp) return;
+  let buttonsTouched = false;
+  const at = buttonCells(part, bytes);
+  const buttons = bp.buttons.map((b) => {
+    const nowRefs: string[] = [];
+    const Value = mapButtonText(b.Value, (field, before) => {
+      const after = replace(before, "button");
+      if (after !== before) {
+        buttonsTouched = true;
+        changes.push({
+          sheet,
+          cell: buttonLabel(b, at),
+          kind: "button",
+          field,
+          before,
+          after,
+          ...(at.has(b.Key)
+            ? {}
+            : { note: "no shape on the sheet calls this button" }),
+        });
+        if (becomesFormula(before, after) && REF_FLAG[field])
+          nowRefs.push(field);
+      }
+      return after;
+    });
+    // Without its switch PAfE takes "=Name" as a literal server name.
+    for (const field of nowRefs) {
+      const group = field.split(".")[0]!;
+      const node = (Value as Record<string, Record<string, unknown>>)[group];
+      const flag = REF_FLAG[field]!;
+      if (node?.[flag] !== false) continue;
+      node[flag] = true;
+      changes.push({
+        sheet,
+        cell: buttonLabel(b, at),
+        kind: "button",
+        field: `${group}.${flag}`,
+        before: "false",
+        after: "true",
+        note: "switched on: the setting now holds a reference",
+      });
+    }
+    return { ...b, Value };
+  });
+  if (!buttonsTouched) return;
+  // Rewriting must not change what was not replaced: refuse a list this
+  // encoder would not reproduce byte for byte.
+  if (!encodeButtons(bp, bp.buttons).equals(bp.raw))
+    throw new XlsxError(
+      `the action buttons on sheet '${sheet}' are stored in a form this tool cannot rewrite safely`,
+    );
+  updated.set(bp.part, encodeButtons(bp, buttons));
 }
 
 /** "AB12" → column 28, row 12. */
@@ -278,9 +343,7 @@ function sheetTables(
     if (!/\/table$/.test(attr(m[0], "Type") ?? "")) continue;
     const target = attr(m[0], "Target");
     if (!target) continue;
-    const at = target.startsWith("/")
-      ? target.slice(1)
-      : posix.normalize(dir + target);
+    const at = relTarget(dir, target);
     const tag = read(at) && /<table\b[^>]*>/.exec(read(at)!)?.[0];
     if (!tag) continue;
     const [from, to] = (attr(tag, "ref") ?? "").split(":");
@@ -337,6 +400,10 @@ function renameTableColumns(
       if (after.trim() === "")
         throw new XlsxError(
           `this would empty the header of column '${before}' in table '${t.name}'; Excel needs a name there`,
+        );
+      if (becomesFormula(before, after))
+        throw new XlsxError(
+          `this would turn the header of column '${before}' in table '${t.name}' into a formula; Excel needs text there`,
         );
       columns.push(after);
       renamed.push({ table: t.name, before, after });
