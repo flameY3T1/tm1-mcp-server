@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.0.0] - 2026-12-14
+
 ### Changed
 
 - **`tm1_audit_naming` makes fewer and parallel requests.** The `processVariables` scope reads the
@@ -1563,7 +1565,8 @@ Initial public release.
 - Quality gates: strict typecheck, ESLint, `lint:no-flat-api`,
   annotation-coverage, and tool-registration wiring.
 
-[Unreleased]: https://github.com/flameY3T1/tm1-mcp-server/compare/v7.0.0...HEAD
+[Unreleased]: https://github.com/flameY3T1/tm1-mcp-server/compare/v8.0.0...HEAD
+[8.0.0]: https://github.com/flameY3T1/tm1-mcp-server/compare/v7.0.0...v8.0.0
 [7.0.0]: https://github.com/flameY3T1/tm1-mcp-server/compare/v6.1.0...v7.0.0
 [6.1.0]: https://github.com/flameY3T1/tm1-mcp-server/compare/v6.0.0...v6.1.0
 [6.0.0]: https://github.com/flameY3T1/tm1-mcp-server/compare/v5.0.0...v6.0.0
