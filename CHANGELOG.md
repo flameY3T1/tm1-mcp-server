@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.0.1] - 2026-12-15
+
 ### Fixed
 
 - **Installing the package no longer pulls in the development tools.** The published
@@ -1576,7 +1578,8 @@ Initial public release.
 - Quality gates: strict typecheck, ESLint, `lint:no-flat-api`,
   annotation-coverage, and tool-registration wiring.
 
-[Unreleased]: https://github.com/flameY3T1/tm1-mcp-server/compare/v8.0.0...HEAD
+[Unreleased]: https://github.com/flameY3T1/tm1-mcp-server/compare/v8.0.1...HEAD
+[8.0.1]: https://github.com/flameY3T1/tm1-mcp-server/compare/v8.0.0...v8.0.1
 [8.0.0]: https://github.com/flameY3T1/tm1-mcp-server/compare/v7.0.0...v8.0.0
 [7.0.0]: https://github.com/flameY3T1/tm1-mcp-server/compare/v6.1.0...v7.0.0
 [6.1.0]: https://github.com/flameY3T1/tm1-mcp-server/compare/v6.0.0...v6.1.0
