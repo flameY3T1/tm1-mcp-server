@@ -4,7 +4,7 @@ import { TM1Error, TM1ErrorCode } from "../../types.js";
 import { resolveLocalPath } from "../local-file.js";
 import { parseProcessFromGit, toCodeBlob } from "../../lib/git-process.js";
 import { checkDeployMode, deployProcessFile } from "./deploy-process.js";
-import { IDEMPOTENT_WRITE } from "../annotations.js";
+import { IDEMPOTENT_DESTRUCTIVE } from "../annotations.js";
 import { ImportProcessFromGitResultSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
 
@@ -16,7 +16,7 @@ export const registerImportProcessFromGit = defineTool({
     "Modes: 'create' (fail if exists), 'update' (fail if missing), 'upsert' (default).",
     "For an ODBC datasource pass dataSourcePassword: export strips it.",
   ],
-  annotations: IDEMPOTENT_WRITE,
+  annotations: IDEMPOTENT_DESTRUCTIVE,
   output: ImportProcessFromGitResultSchema,
   input: {
     jsonContent: z

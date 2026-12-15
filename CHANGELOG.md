@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shrinkwrap, so installing 8.0.0 downloaded 814 MB (TypeScript, Vitest, ESLint, Prettier, tsx and
   esbuild binaries for every platform). The package now ships a runtime-only shrinkwrap: 37 MB,
   113 packages. Ported from the ffschrattenecker fork.
+- **`tm1_upsert_process`, `tm1_import_pro_file`, `tm1_install_pro_bundle` and
+  `tm1_import_process_from_git` are marked destructive.** They replace an existing process's code,
+  parameters and data source, so clients that ask before destructive calls now ask for these too.
+
 ## [8.0.0] - 2026-12-14
 
 ### Changed

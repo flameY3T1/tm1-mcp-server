@@ -6,7 +6,7 @@ import {
   parameterSchema,
   variablesSchema,
 } from "../../lib/process-parts-schema.js";
-import { IDEMPOTENT_WRITE } from "../annotations.js";
+import { IDEMPOTENT_DESTRUCTIVE } from "../annotations.js";
 import { UpsertProcessResultSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
 
@@ -21,7 +21,7 @@ export const registerUpsertProcess = defineTool({
   name: "tm1_upsert_process",
   description:
     "Create-or-update for a TI process: creates it if missing, then writes the given parts (code, parameters, variables, dataSource, hasSecurityAccess) in one PATCH that TM1 applies whole or not at all. Only a process this call created can stay behind empty when that write fails.",
-  annotations: IDEMPOTENT_WRITE,
+  annotations: IDEMPOTENT_DESTRUCTIVE,
   output: UpsertProcessResultSchema,
   input: {
     processName: z.string(),

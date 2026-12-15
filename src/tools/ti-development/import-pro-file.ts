@@ -4,7 +4,7 @@ import { z } from "zod";
 import { TM1Error, TM1ErrorCode } from "../../types.js";
 import { parseProFile } from "../../lib/pro-parser.js";
 import { checkDeployMode, deployProcessFile } from "./deploy-process.js";
-import { IDEMPOTENT_WRITE } from "../annotations.js";
+import { IDEMPOTENT_DESTRUCTIVE } from "../annotations.js";
 import { ImportProFileResultSchema } from "../schemas/items.js";
 import { defineTool } from "../define-tool.js";
 
@@ -15,7 +15,7 @@ export const registerImportProFile = defineTool({
     "Modes: 'create' (fail if exists), 'update' (fail if missing), 'upsert' (default).",
     "The ODBC password is taken only from a .pro that tm1_export_process_to_pro wrote on v12; otherwise pass dataSourcePassword.",
   ],
-  annotations: IDEMPOTENT_WRITE,
+  annotations: IDEMPOTENT_DESTRUCTIVE,
   output: ImportProFileResultSchema,
   input: {
     filePath: z
