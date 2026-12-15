@@ -54,6 +54,11 @@ accumulated `[Unreleased]` changes.
 
 - `prepack` (remove `dist`, then `npm run build`) — clean tarball, no stale `dist/`
   cruft. Runs on `npm pack` and `npm publish`.
+- `prepack`/`postpack` also strip the dev entries from `npm-shrinkwrap.json`
+  for the tarball and put the full file back afterwards
+  (`scripts/pack-shrinkwrap.mjs`). npm installs every entry of a shipped
+  shrinkwrap, so without this every user install pulls the dev toolchain.
+  `smoke:tarball` fails if the shipped shrinkwrap still lists dev entries.
 - `prepublishOnly` (`npm run verify`) — publish aborts if the full gate
   (typecheck + lints + tests) is not green.
 - `files: ["dist", "!dist/**/*.map"]` — only compiled output ships; source,

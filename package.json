@@ -31,7 +31,8 @@
   "scripts": {
     "build": "tsc",
     "prepare": "npm run build",
-    "prepack": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run build",
+    "prepack": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run build && node scripts/pack-shrinkwrap.mjs strip",
+    "postpack": "node scripts/pack-shrinkwrap.mjs restore",
     "prepublishOnly": "npm run verify",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",

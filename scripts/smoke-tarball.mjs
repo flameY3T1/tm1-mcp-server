@@ -436,8 +436,30 @@ async function packAndInstall(work, opts) {
       "npm-shrinkwrap.json missing from the tarball — consumers would resolve dependencies unpinned",
     );
   }
+  // npm installs every shrinkwrap entry, dev ones included (8.0.0 shipped
+  // ~814 MB of eslint/vitest/esbuild). A local tarball install ignores the
+  // shrinkwrap, so the install below cannot see this — check the file itself.
+  const shrink = await run(
+    "tar",
+    ["-xzOf", tarball, "package/npm-shrinkwrap.json"],
+    { timeoutMs: 60_000 },
+  );
+  if (shrink.code !== 0) {
+    throw new PackError(
+      `could not read the shipped shrinkwrap: ${tail(shrink.stderr, 1)}`,
+    );
+  }
+  const lock = JSON.parse(shrink.stdout);
+  const devEntries = Object.entries(lock.packages ?? {}).filter(
+    ([, e]) => e.dev,
+  );
+  if (devEntries.length > 0 || lock.packages?.[""]?.devDependencies) {
+    throw new PackError(
+      `shipped npm-shrinkwrap.json still lists dev dependencies (${devEntries.length} entries) — prepack must run scripts/pack-shrinkwrap.mjs strip`,
+    );
+  }
   say(
-    `   ${entries.length} entries, shrinkwrap present, no source/tests/maps/secrets`,
+    `   ${entries.length} entries, prod-only shrinkwrap present, no source/tests/maps/secrets`,
   );
   say("");
 

@@ -30,3 +30,6 @@ CLAUDE.md
 
 # TM1_LOCAL_FILE_ROOT sandbox: .pro/.ti round-trip scratch, may hold credentials.
 .local-files/
+
+# Full dev shrinkwrap, parked by scripts/pack-shrinkwrap.mjs during npm pack/publish.
+.npm-shrinkwrap.full.json

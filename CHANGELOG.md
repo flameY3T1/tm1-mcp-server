@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Installing the package no longer pulls in the development tools.** The published
+  `npm-shrinkwrap.json` was the full dev lockfile, and npm installs every entry of a dependency's
+  shrinkwrap, so installing 8.0.0 downloaded 814 MB (TypeScript, Vitest, ESLint, Prettier, tsx and
+  esbuild binaries for every platform). The package now ships a runtime-only shrinkwrap: 37 MB,
+  113 packages. Ported from the ffschrattenecker fork.
 ## [8.0.0] - 2026-12-14
 
 ### Changed
